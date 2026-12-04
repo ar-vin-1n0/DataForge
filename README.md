@@ -1,6 +1,6 @@
 # DataForge
 
-DataForge is a data integration and versioning project. Step 1 provides a FastAPI service, a PostgreSQL 16 database, and Alembic migrations.
+DataForge is a data integration and versioning project. The FastAPI backend uses PostgreSQL 16 and Alembic. Week 2 adds global accounts, organizations, workspaces, scoped memberships, invitations, and refresh-token families.
 
 ## Start the backend
 
@@ -13,7 +13,7 @@ docker compose exec api alembic upgrade head
 docker compose exec api alembic current
 ```
 
-Expect `0001_baseline (head)`. The initial revision establishes the migration history in the `alembic_version` table. Future steps add the application tables.
+Expect `0002_tenant_models (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
 Compose uses a named volume for PostgreSQL. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
@@ -35,7 +35,21 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0001_baseline`.
+With the sample settings the row contains `dataforge` and `0002_tenant_models`.
+
+## Week 2 relationships
+
+Users can join several organizations and workspaces. The `OrganizationMember` and `WorkspaceMember` bridge tables store a role for each membership. Use `grant_workspace_membership` to check the acting administrator and grant an organization member access to a workspace. The `User.organizations`, `User.workspaces`, and corresponding `members` collections provide read access. With an async session, load collections explicitly, for example with `selectinload(User.workspaces)`.
+
+Each workspace belongs to one organization. PostgreSQL requires each workspace member to belong to its parent organization. Removing an organization membership removes that user's memberships in its workspaces. Workspace permissions require explicit workspace membership, including for organization owners. The permission map is in `backend/app/core/permissions.py`.
+
+Invitations target either an organization or one of its workspaces and carry a role for that scope. Refresh-token rotation stores a digest, links the replacement in the same family, and revokes the family if a replaced token is presented again.
+
+Run the PostgreSQL integration tests after applying migrations. Each test rolls back its fixtures.
+
+```sh
+docker compose exec -T api python - < backend/tests/test_tenant_models.py
+```
 
 ## Build behind a TLS-inspecting proxy
 
