@@ -13,7 +13,7 @@ docker compose exec api alembic upgrade head
 docker compose exec api alembic current
 ```
 
-Expect `0002_tenant_models (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
+Expect `0003_tenant_lifecycle (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
 Compose uses a named volume for PostgreSQL. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
@@ -35,7 +35,7 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0002_tenant_models`.
+With the sample settings the row contains `dataforge` and `0003_tenant_lifecycle`.
 
 ## Week 2 relationships
 
@@ -45,10 +45,34 @@ Each workspace belongs to one organization. PostgreSQL requires each workspace m
 
 Invitations target either an organization or one of its workspaces and carry a role for that scope. Refresh-token rotation stores a digest, links the replacement in the same family, and revokes the family if a replaced token is presented again.
 
-Run the PostgreSQL integration tests after applying migrations. Each test rolls back its fixtures.
+### Tenant lifecycle
+
+Create tenants through `create_organization` and `create_workspace`. Each service creates the resource and its first administrator in the caller's transaction. Membership changes, invitations and account deactivation use the same transaction convention. Call these services inside `async with session.begin()` and use an authenticated user's ID as the actor.
+
+| Action | Who can perform it |
+| --- | --- |
+| Update an active organization, create a workspace, manage ordinary organization members | Organization owner or admin |
+| Manage organization admins and owners, transfer ownership, deactivate or restore an organization | Organization owner |
+| Archive or restore a workspace, manage its members | Explicit workspace admin |
+| Recover a workspace that has no active admin | Organization owner, appointing an active organization member |
+
+Ownership transfer makes the successor an owner and the transferring owner an admin. Archived workspaces support reads and administrator restoration. Removing a member or deactivating an account requires another active owner or workspace admin wherever the user holds the last such role. Account deactivation also revokes the user's refresh sessions.
+
+Invitations default to seven days and require a verified, matching account email at acceptance. Expiry is evaluated from `expires_at`. Acceptance rechecks the inviter's current authority. A workspace invite requires an existing organization membership. Pass a fresh session to `rotate_refresh_token` and `logout_refresh_token`, which commit their own transactions. New refresh families have a configurable absolute lifetime of 30 days by default.
+
+### Upgrading existing data
+
+Migration `0003_tenant_lifecycle` creates a unique index over `lower(btrim(email))`. If existing accounts share that value, PostgreSQL rolls the migration back. Reconcile the affected identities before retrying. Existing users receive the migration time as their first recorded creation timestamp. Existing token families keep the latest expiration already issued to that family as their absolute deadline.
+
+Older accepted invitations can have unknown acceptance details. PostgreSQL enforces complete acceptance details for new writes. On a database with legacy accepted invitations, validate `ck_invitation_acceptance` after those records have been reconciled from reliable history.
+
+### Integration tests
+
+Run these commands against a migrated test database. The lifecycle tests use independent transactions for concurrent requests and remove their own fixtures.
 
 ```sh
 docker compose exec -T api python - < backend/tests/test_tenant_models.py
+docker compose exec -T api python - < backend/tests/test_tenant_lifecycle.py
 ```
 
 ## Build behind a TLS-inspecting proxy

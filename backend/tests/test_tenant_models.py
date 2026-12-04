@@ -11,8 +11,9 @@ from sqlmodel import select
 
 from app.core.config import settings
 from app.core.permissions import (
+    OrganizationPermission,
     Permission,
-    can_manage_organization,
+    has_organization_permission,
     has_workspace_permission,
 )
 from app.models import (
@@ -69,7 +70,11 @@ class TenantModelsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_tenant_memberships_and_permissions(self):
         uid, wid = self.user.id, self.workspace.id
-        self.assertTrue(await can_manage_organization(self.db, uid, self.org.id))
+        self.assertTrue(
+            await has_organization_permission(
+                self.db, uid, self.org.id, OrganizationPermission.MANAGE_MEMBERS
+            )
+        )
         self.assertFalse(
             await has_workspace_permission(self.db, uid, wid, Permission.WORKSPACE_VIEW)
         )
@@ -144,7 +149,11 @@ class TenantModelsTest(unittest.IsolatedAsyncioTestCase):
                 self.db, uid, self.workspace.id, Permission.DATASET_CREATE
             )
         )
-        self.assertFalse(await can_manage_organization(self.db, uid, self.other_org.id))
+        self.assertFalse(
+            await has_organization_permission(
+                self.db, uid, self.other_org.id, OrganizationPermission.MANAGE_MEMBERS
+            )
+        )
 
     async def test_uniqueness_and_scoped_invitations(self):
         await self.rejected(

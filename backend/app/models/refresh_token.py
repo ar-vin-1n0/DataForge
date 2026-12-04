@@ -20,6 +20,7 @@ class RefreshToken(SQLModel, table=True):
             ["refresh_tokens.id", "refresh_tokens.user_id", "refresh_tokens.family_id"],
             name="fk_refresh_token_family_replacement",
         ),
+        CheckConstraint("expires_at <= family_expires_at", name="ck_refresh_family_expiry"),
         CheckConstraint("replaced_by_id <> id", name="ck_refresh_token_not_self"),
     )
 
@@ -28,6 +29,7 @@ class RefreshToken(SQLModel, table=True):
     token_hash: str = Field(unique=True, index=True, repr=False)
     family_id: UUID = Field(index=True)
     expires_at: datetime = Field(sa_type=DateTime(timezone=True))
+    family_expires_at: datetime = Field(sa_type=DateTime(timezone=True))
     revoked_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     replaced_by_id: UUID | None = Field(default=None, unique=True)
     created_at: datetime = timestamp_now()

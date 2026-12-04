@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from sqlmodel import Field, Relationship, SQLModel
 
 from .organization_member import OrganizationMember
-from .timestamps import timestamp_now
+from .timestamps import timestamp_now, timestamp_updated
 
 if TYPE_CHECKING:
     from .invitation import Invitation
@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 
 class Organization(SQLModel, table=True):
+    __mapper_args__ = {"eager_defaults": True}
     __tablename__ = "organizations"
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
@@ -23,6 +24,7 @@ class Organization(SQLModel, table=True):
     created_by: UUID = Field(foreign_key="users.id", ondelete="RESTRICT")
     is_active: bool = Field(default=True)
     created_at: datetime = timestamp_now()
+    updated_at: datetime = timestamp_updated()
 
     creator: "User" = Relationship(back_populates="created_organizations")
     memberships: list[OrganizationMember] = Relationship(

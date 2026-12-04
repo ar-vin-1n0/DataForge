@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID, uuid4
 
@@ -17,6 +17,11 @@ if TYPE_CHECKING:
 class Invitation(SQLModel, table=True):
     __tablename__ = "invitations"
     __table_args__ = (
+        CheckConstraint(
+            "(status = 'accepted' AND accepted_at IS NOT NULL AND accepted_by IS NOT NULL) OR "
+            "(status <> 'accepted' AND accepted_at IS NULL AND accepted_by IS NULL)",
+            name="ck_invitation_acceptance",
+        ),
         ForeignKeyConstraint(
             ["workspace_id", "organization_id"],
             ["workspaces.id", "workspaces.organization_id"],
@@ -50,9 +55,21 @@ class Invitation(SQLModel, table=True):
     created_at: datetime = timestamp_now()
     expires_at: datetime = Field(sa_type=DateTime(timezone=True))
 
-    inviter: "User" = Relationship(back_populates="sent_invitations")
+    accepted_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    accepted_by: UUID | None = Field(default=None, foreign_key="users.id", ondelete="RESTRICT")
+    accepted_by_user: Optional["User"] = Relationship(
+        sa_relationship_kwargs={"foreign_keys": "Invitation.accepted_by"}
+    )
+    inviter: "User" = Relationship(
+        back_populates="sent_invitations",
+        sa_relationship_kwargs={"foreign_keys": "Invitation.invited_by"},
+    )
     organization: "Organization" = Relationship(back_populates="invitations")
     workspace: Optional["Workspace"] = Relationship(
         back_populates="invitations",
         sa_relationship_kwargs={"foreign_keys": "Invitation.workspace_id"},
     )
+
+    @property
+    def is_expired(self) -> bool:
+        return self.status == InvitationStatus.PENDING and self.expires_at <= datetime.now(UTC)
