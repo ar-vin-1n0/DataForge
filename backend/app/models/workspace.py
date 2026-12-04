@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
-from .timestamps import timestamp_now
+from .timestamps import timestamp_now, timestamp_updated
 from .workspace_member import WorkspaceMember
 
 if TYPE_CHECKING:
@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 
 class Workspace(SQLModel, table=True):
+    __mapper_args__ = {"eager_defaults": True}
     __tablename__ = "workspaces"
     __table_args__ = (
         UniqueConstraint("organization_id", "slug", name="uq_workspace_org_slug"),
@@ -29,6 +30,7 @@ class Workspace(SQLModel, table=True):
     created_by: UUID = Field(foreign_key="users.id", ondelete="RESTRICT")
     is_archived: bool = Field(default=False)
     created_at: datetime = timestamp_now()
+    updated_at: datetime = timestamp_updated()
 
     organization: "Organization" = Relationship(back_populates="workspaces")
     creator: "User" = Relationship(back_populates="created_workspaces")

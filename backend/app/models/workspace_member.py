@@ -6,7 +6,7 @@ from sqlalchemy import ForeignKeyConstraint, Index
 from sqlmodel import Field, Relationship, SQLModel
 
 from .enums import WorkspaceRole, database_enum
-from .timestamps import timestamp_now
+from .timestamps import timestamp_now, timestamp_updated
 
 if TYPE_CHECKING:
     from .user import User
@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 
 class WorkspaceMember(SQLModel, table=True):
+    __mapper_args__ = {"eager_defaults": True}
     __tablename__ = "workspace_members"
     __table_args__ = (
         ForeignKeyConstraint(
@@ -40,6 +41,7 @@ class WorkspaceMember(SQLModel, table=True):
         sa_column_kwargs={"server_default": "viewer"},
     )
     joined_at: datetime = timestamp_now()
+    updated_at: datetime = timestamp_updated()
 
     workspace: "Workspace" = Relationship(back_populates="memberships")
     user: "User" = Relationship(back_populates="workspace_memberships")
