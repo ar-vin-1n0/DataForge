@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -7,9 +7,11 @@ from sqlmodel import select
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.exceptions import InvalidChallenge
 from app.core.security import password_hash, verify_password
 from app.models import User
 from app.schemas.auth import LoginRequest, RegisterRequest
+from app.services import otp
 from app.services.refresh_tokens import start_token_family
 
 
@@ -50,16 +52,31 @@ async def authenticate(db: AsyncSession, data: LoginRequest) -> User | None:
     return user if valid and user and user.is_active else None
 
 
-async def login(db: AsyncSession, data: LoginRequest, ip: str | None, agent: str | None):
-    async with db.begin():
-        user = await authenticate(db, data)
-        if user is None:
-            return None
-        return await start_token_family(
-            db,
-            user.id,
-            timedelta(days=settings.refresh_token_days),
-            absolute_lifetime=timedelta(days=settings.session_max_days),
-            ip_address=ip,
-            user_agent=agent,
-        )
+async def begin_login(db, cache, data, *, binding=""):
+    user = await authenticate(db, data)
+    if user is None or (settings.email_verification_required and not user.is_verified):
+        raise InvalidChallenge()
+    if settings.login_otp_required:
+        challenge = await otp.issue(cache, otp.Purpose.LOGIN, user.email, user, binding=binding)
+        return user, challenge
+    return user, None
+
+
+async def confirm_login(db, cache, data, *, binding=""):
+    uid, version = await otp.consume(cache, otp.Purpose.LOGIN, data, binding=binding)
+    user = await otp.locked_account(db, uid, version)
+    if settings.email_verification_required and not user.is_verified:
+        raise InvalidChallenge()
+    return user
+
+
+async def start_device(db, user, ip, agent):
+    user.last_login_at = datetime.now(UTC)
+    return await start_token_family(
+        db,
+        user.id,
+        timedelta(days=settings.refresh_token_days),
+        absolute_lifetime=timedelta(days=settings.session_max_days),
+        ip_address=ip,
+        user_agent=agent,
+    )

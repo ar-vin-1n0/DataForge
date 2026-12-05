@@ -4,7 +4,13 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from app.models import Organization, OrganizationMember, User, Workspace, WorkspaceMember
+from app.models import (
+    Organization,
+    OrganizationMember,
+    User,
+    Workspace,
+    WorkspaceMember,
+)
 from app.models.enums import OrganizationRole, WorkspaceRole
 
 
@@ -22,6 +28,7 @@ class Permission(StrEnum):
     JOB_CANCEL = "job:cancel"
     PIPELINE_CREATE = "pipeline:create"
     PIPELINE_EXECUTE = "pipeline:execute"
+    INVITATION_VIEW = "invitation:view"
     MEMBER_MANAGE = "member:manage"
 
 
@@ -40,6 +47,27 @@ WORKSPACE_PERMISSIONS = {
 }
 
 
+def permitted_workspace_ids(user_id: UUID, permission: Permission):
+    roles = [role for role, grants in WORKSPACE_PERMISSIONS.items() if permission in grants]
+    query = (
+        select(WorkspaceMember.workspace_id)
+        .join(User, User.id == WorkspaceMember.user_id)
+        .join(Organization, Organization.id == WorkspaceMember.organization_id)
+        .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
+        .where(
+            WorkspaceMember.user_id == user_id,
+            WorkspaceMember.role.in_(roles),
+            User.is_active,
+            Organization.is_active,
+        )
+    )
+    if permission == Permission.WORKSPACE_RESTORE:
+        query = query.where(Workspace.is_archived)
+    elif permission not in _VIEWER and permission != Permission.INVITATION_VIEW:
+        query = query.where(~Workspace.is_archived)
+    return query
+
+
 async def has_workspace_permission(
     session: AsyncSession,
     user_id: UUID,
@@ -48,27 +76,13 @@ async def has_workspace_permission(
     *,
     lock_for_write: bool = False,
 ) -> bool:
-    query = (
-        select(WorkspaceMember.role)
-        .join(User, User.id == WorkspaceMember.user_id)
-        .join(Organization, Organization.id == WorkspaceMember.organization_id)
-        .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
-        .where(
-            WorkspaceMember.user_id == user_id,
-            WorkspaceMember.workspace_id == workspace_id,
-            User.is_active,
-            Organization.is_active,
-        )
+    query = permitted_workspace_ids(user_id, permission).where(
+        WorkspaceMember.workspace_id == workspace_id
     )
-    if permission == Permission.WORKSPACE_RESTORE:
-        query = query.where(Workspace.is_archived)
-    elif permission not in _VIEWER:
-        query = query.where(~Workspace.is_archived)
     if lock_for_write:
         # Keep the grant valid until the caller commits the authorized change.
         query = query.with_for_update(read=True)
-    role = await session.scalar(query)
-    return role is not None and permission in WORKSPACE_PERMISSIONS[role]
+    return await session.scalar(query) is not None
 
 
 class OrganizationPermission(StrEnum):
@@ -98,18 +112,25 @@ ORGANIZATION_PERMISSIONS = {
 }
 
 
-async def has_organization_permission(
-    session: AsyncSession, user_id: UUID, organization_id: UUID, permission: OrganizationPermission
-) -> bool:
-    role = await session.scalar(
-        select(OrganizationMember.role)
+def permitted_organization_ids(user_id: UUID, permission: OrganizationPermission):
+    roles = [role for role, grants in ORGANIZATION_PERMISSIONS.items() if permission in grants]
+    return (
+        select(OrganizationMember.organization_id)
         .join(User, User.id == OrganizationMember.user_id)
         .join(Organization, Organization.id == OrganizationMember.organization_id)
         .where(
             OrganizationMember.user_id == user_id,
-            OrganizationMember.organization_id == organization_id,
+            OrganizationMember.role.in_(roles),
             User.is_active,
             Organization.is_active == (permission != OrganizationPermission.RESTORE),
         )
     )
-    return role is not None and permission in ORGANIZATION_PERMISSIONS[role]
+
+
+async def has_organization_permission(
+    session: AsyncSession, user_id: UUID, organization_id: UUID, permission: OrganizationPermission
+) -> bool:
+    query = permitted_organization_ids(user_id, permission).where(
+        OrganizationMember.organization_id == organization_id
+    )
+    return await session.scalar(query) is not None

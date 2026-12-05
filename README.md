@@ -9,14 +9,15 @@ Install Docker with the Compose v2 plugin. Run these commands from the repositor
 ```sh
 cp .env.example .env
 printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
+printf 'OTP_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
 docker compose up --build -d --wait
 docker compose exec api alembic upgrade head
 docker compose exec api alembic current
 ```
 
-Expect `0004_auth_sessions (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
+Expect `0005_account_events (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
-Compose uses a named volume for PostgreSQL. When upgrading from Week 2, add a generated `JWT_SECRET` to the existing `.env` once. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
+Compose uses a named volume for PostgreSQL. For an existing installation, keep its JWT secret and add an independently generated `OTP_SECRET` to `.env` before recreating the API container. Existing unverified users can request a verification code with their registered email. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
 ## Verify the running services
 
@@ -36,16 +37,22 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0004_auth_sessions`.
+With the sample settings the row contains `dataforge` and `0005_account_events`.
 
 ## Authentication API
 
-Send JSON to `/api/v1/auth`. Register with `username`, `email`, and a 12–256 character `password`. Registration returns the public account profile. Login creates a separate device session on every success.
+Send JSON to `/api/v1/auth`. Register with `username`, `email`, and a 12–256 character `password`. With the default settings, registration and password login each return a challenge ID and expiry. Read the emailed code and submit it with the challenge ID as JSON. Successful login confirmation creates a device session.
 
 | Method | Route under `/api/v1/auth` | Credentials | Result |
 | --- | --- | --- | --- |
-| POST | `/register` | Registration JSON | 201 with profile |
-| POST | `/login` | Email and password JSON | Access JWT and refresh/CSRF cookies |
+| POST | `/register` | Registration JSON | 201 with signup challenge |
+| POST | `/login` | Email and password JSON | Login challenge |
+| POST | `/verify-email/request` | Email | Request a fresh signup challenge |
+| POST | `/verify-email/confirm` | Challenge ID and OTP | Verified public profile |
+| POST | `/login/confirm` | Challenge ID and OTP | Access JWT and refresh/CSRF cookies |
+| POST | `/forgot-password` | Email | Generic challenge response |
+| POST | `/forgot-password/verify` | Challenge ID and OTP | Single-use reset token |
+| POST | `/reset-password` | Reset token and new password | 204, existing devices signed out |
 | POST | `/refresh` | Refresh cookie and CSRF header | New JWT and rotated cookies |
 | POST | `/logout` | Refresh cookie and CSRF header | 204, current device revoked |
 | POST | `/logout-all` | Bearer JWT | 204, all devices revoked |
@@ -57,9 +64,23 @@ Use HTTPS for the browser client and serve it on the API's origin. Keep the acce
 
 The defaults are 15 minutes for an HS256 access token, seven days for a refresh token, and 30 days for the absolute session lifetime. Passwords use Argon2id. PostgreSQL stores refresh-token hashes and is authoritative for session revocation, including account deactivation. Redis DB 0 caches revoked identifiers and enforces per-minute registration, login and refresh limits. A limit returns 429 with `Retry-After`. When Redis is unavailable those three endpoints return 503. Existing bearer authentication and logout continue using PostgreSQL.
 
+### Email delivery and recovery
+
+Compose captures development email in Mailpit. Open its inbox at `http://127.0.0.1:8025`. The sample sender is `DataForge <notifications@example.com>`. When running the API directly on the host, set `SMTP_HOST` and `SMTP_PORT` to a reachable SMTP listener. For a provider, configure its SMTP host, port, STARTTLS, sender address and credentials in your private environment.
+
+Use `{"challenge_id":"<uuid>","otp":"<emailed code>"}` for confirmation. The defaults allow five attempts per challenge, a 60-second resend cooldown and five sends per address and purpose per hour. Codes and reset tokens expire after five minutes. Password changes invalidate outstanding login and recovery proofs and revoke device sessions. A forgot-password request returns the same response shape for eligible and unknown emails. To finish recovery, submit `{"reset_token":"<token>","new_password":"<new password>"}`.
+
+Signup verification and login OTP are enabled by default through `EMAIL_VERIFICATION_REQUIRED` and `LOGIN_OTP_REQUIRED`. Disabling the former makes registration return a public profile. Disabling the latter makes password login issue a session immediately. Invitation acceptance always requires verified email. If signup email delivery fails after account creation, retry through `/verify-email/request` after the cooldown.
+
+### Collaboration API
+
+Under `/api/v1`, use `/organizations` and `/organizations/{id}/workspaces` to create tenants and workspaces. The creator receives the owner or workspace admin membership in the same transaction. The organization and workspace routes also cover membership changes, archive and restore, ownership transfer, and administrator recovery. Collection endpoints accept `limit` (1–100) and `offset`. Workspace lists accept `archived` and invitation lists accept `status`.
+
+Create an invitation at `POST /invitations` with the organization ID, recipient email and organization role, or with the organization ID, workspace ID and workspace role. The recipient receives a plain-text token to submit to `POST /invitations/accept` while signed in. Use `/users/me` for profile changes and the nested `change-password` and `deactivate` routes for changes requiring the current password. The full request and response schemas are available at `/scalar`.
+
 ### Sign in from Scalar with OAuth2
 
-Open `/scalar` and select **Authorize** under **DataForgeOAuth2**. Sign in with a registered DataForge email and password in the authorization window. Scalar verifies the returned state and exchanges the authorization code using S256 PKCE. You can then call a protected endpoint such as `GET /api/v1/auth/me`.
+Open `/scalar` and select **Authorize** under **DataForgeOAuth2**. Sign in with a registered DataForge email and password in the authorization window. When prompted again, enter the same email and the emailed login code. Scalar verifies the returned state and exchanges the authorization code using S256 PKCE. You can then call a protected endpoint such as `GET /api/v1/auth/me`.
 
 The registered public client is `dataforge-scalar`. Its callback is `/api/v1/oauth/callback` on the configured public origin. The default Compose origin is `http://127.0.0.1:${API_PORT:-8002}`. If you open the docs at a different origin, set `OAUTH_PUBLIC_ORIGIN` to that exact origin and recreate the API container. Use HTTPS outside loopback development.
 

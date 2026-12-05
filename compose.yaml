@@ -27,7 +27,13 @@ services:
       timeout: 2s
       retries: 15
 
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    ports:
+      - "127.0.0.1:8025:8025"
+
   api:
+    env_file: .env
     build: ./backend
     environment:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -36,6 +42,7 @@ services:
       JWT_ACCESS_MINUTES: ${JWT_ACCESS_MINUTES:-15}
       REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-7}
       SESSION_MAX_DAYS: ${SESSION_MAX_DAYS:-30}
+      POSTGRES_PORT: 5432
       POSTGRES_HOST: db
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}

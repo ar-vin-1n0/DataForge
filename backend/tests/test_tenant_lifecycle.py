@@ -5,12 +5,8 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import delete, func, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlmodel import select
-
 from app.core.config import settings
+from app.core.exceptions import Conflict
 from app.core.permissions import (
     OrganizationPermission,
     Permission,
@@ -27,7 +23,11 @@ from app.models import (
 )
 from app.models.enums import InvitationStatus, OrganizationRole, WorkspaceRole
 from app.services.accounts import deactivate_account
-from app.services.invitations import accept_invitation, create_invitation, revoke_invitation
+from app.services.invitations import (
+    accept_invitation,
+    create_invitation,
+    revoke_invitation,
+)
 from app.services.memberships import (
     change_organization_membership,
     change_workspace_membership,
@@ -49,6 +49,10 @@ from app.services.workspaces import (
     recover_workspace_admin,
     set_workspace_archived,
 )
+from sqlalchemy import delete, func, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlmodel import select
 
 
 class LifecycleTest(unittest.IsolatedAsyncioTestCase):
@@ -243,7 +247,7 @@ class LifecycleTest(unittest.IsolatedAsyncioTestCase):
             ),
             return_exceptions=True,
         )
-        self.assertCountEqual([type(result) for result in results], [type(None), ValueError])
+        self.assertCountEqual([type(result) for result in results], [type(None), Conflict])
         async with self.sessions() as s:
             self.assertEqual(
                 await s.scalar(
@@ -268,7 +272,7 @@ class LifecycleTest(unittest.IsolatedAsyncioTestCase):
             self.call(change_organization_membership, self.owner, self.org, self.admin, None),
             return_exceptions=True,
         )
-        self.assertCountEqual([type(result) for result in results], [type(None), ValueError])
+        self.assertCountEqual([type(result) for result in results], [type(None), Conflict])
         async with self.sessions() as s:
             self.assertEqual(
                 await s.scalar(
@@ -337,7 +341,7 @@ class LifecycleTest(unittest.IsolatedAsyncioTestCase):
             *(self.call(accept_invitation, self.guest, raw) for _ in range(2)),
             return_exceptions=True,
         )
-        self.assertCountEqual([type(result) for result in results], [Invitation, ValueError])
+        self.assertCountEqual([type(result) for result in results], [Invitation, Conflict])
         async with self.sessions() as s:
             accepted = await s.get(Invitation, inv.id)
             self.assertEqual(accepted.status, InvitationStatus.ACCEPTED)

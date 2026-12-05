@@ -6,7 +6,7 @@ from typing import Annotated
 from uuid import UUID
 
 import jwt
-from fastapi import Depends, Header, HTTPException, Request
+from fastapi import Depends, Header, HTTPException, Query, Request
 from fastapi.security import OAuth2AuthorizationCodeBearer
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -124,3 +124,16 @@ def client_ip(request: Request) -> str | None:
 async def limit_login(cache: Redis, request: Request, email: str):
     await rate_limit(cache, "login-ip", client_ip(request) or "unknown", 30)
     await rate_limit(cache, "login-account", email.lower(), 10)
+
+
+class Pagination:
+    def __init__(
+        self,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ):
+        self.limit = limit
+        self.offset = offset
+
+
+Page = Annotated[Pagination, Depends()]

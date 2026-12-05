@@ -1,7 +1,14 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+)
 
 from app.api.dependencies import (
     CSRF_COOKIE,
@@ -19,9 +26,27 @@ from app.core.config import settings
 from app.core.redis import cache_revocations, rate_limit
 from app.core.security import csrf_for, issue_access
 from app.models import RefreshToken
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
+from app.schemas.auth import (
+    EmailVerificationConfirm,
+    EmailVerificationRequest,
+    LoginRequest,
+    PasswordResetRequest,
+    RegisterRequest,
+    TokenResponse,
+    UserResponse,
+)
+from app.schemas.otp import ChallengeResponse, OTPConfirm
+from app.schemas.password_reset import PasswordResetConfirm, ResetTokenResponse
 from app.schemas.session import SessionResponse
-from app.services import auth, refresh_tokens, sessions
+from app.services import (
+    auth,
+    email_verification,
+    otp,
+    password_reset,
+    refresh_tokens,
+    sessions,
+)
+from app.services.notifications import notification
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -43,24 +68,117 @@ def clear_cookies(response: Response):
 
 
 @router.post(
-    "/register", status_code=201, response_model=UserResponse, dependencies=[Depends(require_json)]
+    "/register",
+    status_code=201,
+    response_model=ChallengeResponse | UserResponse,
+    dependencies=[Depends(require_json)],
 )
 async def register(data: RegisterRequest, request: Request, db: DB, cache: Cache):
     await rate_limit(cache, "register", client_ip(request) or "unknown", 10)
     try:
-        return await auth.register(db, data)
+        user = await auth.register(db, data)
+        if settings.email_verification_required:
+            return await otp.issue(cache, otp.Purpose.SIGNUP, user.email, user)
+        return user
     except auth.DuplicateAccount as exc:
         raise HTTPException(409, "Username or email is already registered") from exc
 
 
-@router.post("/login", response_model=TokenResponse, dependencies=[Depends(require_json)])
-async def login(data: LoginRequest, request: Request, response: Response, db: DB, cache: Cache):
-    ip = client_ip(request)
-    await limit_login(cache, request, data.email)
-    issued = await auth.login(db, data, ip, request.headers.get("user-agent", "")[:512] or None)
-    if issued is None:
-        raise unauthorized()
+async def finish_device(db, user, request, response, background):
+    issued = await auth.start_device(
+        db, user, client_ip(request), request.headers.get("user-agent", "")[:512] or None
+    )
+    await db.commit()
+    background.add_task(
+        notification.alert,
+        user.email,
+        "New DataForge login",
+        "A new device signed in to your DataForge account.",
+    )
     return token_response(response, issued)
+
+
+@router.post(
+    "/login", response_model=ChallengeResponse | TokenResponse, dependencies=[Depends(require_json)]
+)
+async def login(
+    data: LoginRequest,
+    request: Request,
+    response: Response,
+    db: DB,
+    cache: Cache,
+    background: BackgroundTasks,
+):
+    await limit_login(cache, request, data.email)
+    user, challenge = await auth.begin_login(db, cache, data)
+    if challenge:
+        return challenge
+    return await finish_device(db, user, request, response, background)
+
+
+@router.post("/login/confirm", response_model=TokenResponse, dependencies=[Depends(require_json)])
+async def confirm_login(
+    data: OTPConfirm,
+    request: Request,
+    response: Response,
+    db: DB,
+    cache: Cache,
+    background: BackgroundTasks,
+):
+    user = await auth.confirm_login(db, cache, data)
+    return await finish_device(db, user, request, response, background)
+
+
+@router.post("/verify-email/request", response_model=ChallengeResponse)
+async def request_verification(
+    data: EmailVerificationRequest,
+    request: Request,
+    db: DB,
+    cache: Cache,
+    background: BackgroundTasks,
+):
+    await rate_limit(cache, "verify-ip", client_ip(request) or "unknown", 30)
+    return await email_verification.request(db, cache, data.email, background)
+
+
+@router.post("/verify-email/confirm", response_model=UserResponse)
+async def verify_email(
+    data: EmailVerificationConfirm, db: DB, cache: Cache, background: BackgroundTasks
+):
+    user = await email_verification.confirm(db, cache, data)
+    background.add_task(
+        notification.alert,
+        user.email,
+        "Welcome to DataForge",
+        "Your email is verified. You can now sign in.",
+    )
+    return user
+
+
+@router.post("/forgot-password", response_model=ChallengeResponse)
+async def forgot_password(
+    data: PasswordResetRequest, request: Request, db: DB, cache: Cache, background: BackgroundTasks
+):
+    await rate_limit(cache, "reset-ip", client_ip(request) or "unknown", 30)
+    return await password_reset.request(db, cache, data.email, background)
+
+
+@router.post("/forgot-password/verify", response_model=ResetTokenResponse)
+async def verify_reset(data: OTPConfirm, db: DB, cache: Cache):
+    return await password_reset.verify(db, cache, data)
+
+
+@router.post("/reset-password", status_code=204)
+async def reset_password(
+    data: PasswordResetConfirm, db: DB, cache: Cache, background: BackgroundTasks
+):
+    user = await password_reset.reset(db, cache, data)
+    background.add_task(
+        notification.alert,
+        user.email,
+        "DataForge password changed",
+        "Your password was reset and all devices were signed out.",
+    )
 
 
 @router.post("/refresh", response_model=TokenResponse)
