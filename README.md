@@ -20,7 +20,7 @@ Compose uses a named volume for PostgreSQL. When upgrading from Week 2, add a ge
 
 ## Verify the running services
 
-Open [Swagger UI](http://127.0.0.1:8002/docs) to see the available endpoints. Fetch the OpenAPI schema and check both probes from a terminal.
+Open [Scalar](http://127.0.0.1:8002/scalar) to explore and call the API. Swagger UI is also available at `/docs`. Fetch the OpenAPI schema and check both probes from a terminal.
 
 ```sh
 curl -fsS http://127.0.0.1:8002/openapi.json
@@ -56,6 +56,16 @@ Send JSON to `/api/v1/auth`. Register with `username`, `email`, and a 12–256 c
 Use HTTPS for the browser client and serve it on the API's origin. Keep the access token in memory and send it as `Authorization: Bearer <token>`. The refresh token is a Secure, HttpOnly, SameSite=Strict cookie. For refresh and logout, read the current `__Host-dataforge-csrf` cookie and send its value in `X-CSRF-Token`. Read it again after rotation. Serialize refresh requests in the client because presenting a consumed refresh token revokes that device.
 
 The defaults are 15 minutes for an HS256 access token, seven days for a refresh token, and 30 days for the absolute session lifetime. Passwords use Argon2id. PostgreSQL stores refresh-token hashes and is authoritative for session revocation, including account deactivation. Redis DB 0 caches revoked identifiers and enforces per-minute registration, login and refresh limits. A limit returns 429 with `Retry-After`. When Redis is unavailable those three endpoints return 503. Existing bearer authentication and logout continue using PostgreSQL.
+
+### Sign in from Scalar with OAuth2
+
+Open `/scalar` and select **Authorize** under **DataForgeOAuth2**. Sign in with a registered DataForge email and password in the authorization window. Scalar verifies the returned state and exchanges the authorization code using S256 PKCE. You can then call a protected endpoint such as `GET /api/v1/auth/me`.
+
+The registered public client is `dataforge-scalar`. Its callback is `/api/v1/oauth/callback` on the configured public origin. The default Compose origin is `http://127.0.0.1:${API_PORT:-8002}`. If you open the docs at a different origin, set `OAUTH_PUBLIC_ORIGIN` to that exact origin and recreate the API container. Use HTTPS outside loopback development.
+
+`GET /api/v1/oauth/authorize` displays the sign-in and authorization form. `POST /api/v1/oauth/token` accepts the authorization code and verifier as URL-encoded form fields. Codes are single-use and expire in two minutes. The exchange issues a short-lived bearer JWT backed by a revocable device session. Authorize again in Scalar after expiry. The existing JSON login and cookie-based refresh flow remains available to application clients.
+
+Application endpoints live in `backend/app/api/routes/` and are registered in `backend/app/api/router.py`. The Scalar documentation handler lives in `backend/app/main.py`.
 
 ### Workspace permissions
 

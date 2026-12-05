@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -27,6 +27,21 @@ class Settings(BaseSettings):
     refresh_token_days: int = Field(default=7, gt=0)
     session_max_days: int = Field(default=30, gt=0)
     redis_url: str = "redis://localhost:6379/0"
+
+    oauth_public_origin: HttpUrl = HttpUrl("http://127.0.0.1:8002")
+
+    @field_validator("oauth_public_origin")
+    @classmethod
+    def validate_oauth_origin(cls, url: HttpUrl) -> HttpUrl:
+        if url.username or url.password or url.path != "/" or url.query or url.fragment:
+            raise ValueError("OAUTH_PUBLIC_ORIGIN must contain only an origin")
+        if url.scheme != "https" and url.host not in {"localhost", "127.0.0.1", "[::1]"}:
+            raise ValueError("OAUTH_PUBLIC_ORIGIN requires HTTPS outside loopback")
+        return url
+
+    @property
+    def oauth_redirect_uri(self) -> str:
+        return f"{self.oauth_public_origin}api/v1/oauth/callback"
 
     @property
     def database_url(self) -> URL:
