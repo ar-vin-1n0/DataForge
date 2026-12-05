@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlmodel import Field, Relationship, SQLModel
+from sqlmodel import Field, Relationship, SQLModel  # pyright: ignore[reportMissingImports]
 
 from .enums import OrganizationRole, database_enum
 from .timestamps import timestamp_now, timestamp_updated
