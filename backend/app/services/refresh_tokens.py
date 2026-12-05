@@ -3,11 +3,11 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from app.models import RefreshToken, User
+from app.models import AuthSession, RefreshToken, User
+from app.services.sessions import revoke_locked
 from app.services.tenant_access import lock_users
 
 
@@ -26,6 +26,33 @@ def _new_token(
     )
 
 
+async def start_token_family(
+    session: AsyncSession,
+    user_id: UUID,
+    lifetime: timedelta,
+    *,
+    absolute_lifetime: timedelta = timedelta(days=30),
+    ip_address: str | None = None,
+    user_agent: str | None = None,
+) -> tuple[str, RefreshToken]:
+    """Start a session for an authenticated user in the caller's transaction."""
+    if absolute_lifetime <= timedelta(0):
+        raise ValueError("Absolute session lifetime must be positive")
+    if not (await lock_users(session, user_id))[user_id].is_active:
+        raise PermissionError("Active account required")
+    raw, token = _new_token(user_id, uuid4(), lifetime, datetime.now(UTC) + absolute_lifetime)
+    token.auth_session = AuthSession(
+        id=token.family_id,
+        user_id=user_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        expires_at=token.expires_at,
+    )
+    session.add(token)
+    await session.flush()
+    return raw, token
+
+
 async def issue_refresh_token(
     session: AsyncSession,
     user_id: UUID,
@@ -33,14 +60,9 @@ async def issue_refresh_token(
     *,
     absolute_lifetime: timedelta = timedelta(days=30),
 ) -> str:
-    """Start a session for an authenticated user in the caller's transaction."""
-    if absolute_lifetime <= timedelta(0):
-        raise ValueError("Absolute session lifetime must be positive")
-    if not (await lock_users(session, user_id))[user_id].is_active:
-        raise PermissionError("Active account required")
-    raw, token = _new_token(user_id, uuid4(), lifetime, datetime.now(UTC) + absolute_lifetime)
-    session.add(token)
-    await session.flush()
+    raw, _ = await start_token_family(
+        session, user_id, lifetime, absolute_lifetime=absolute_lifetime
+    )
     return raw
 
 
@@ -62,43 +84,45 @@ async def _locked_token(session: AsyncSession, raw: str) -> RefreshToken | None:
     )
 
 
-async def _revoke_family(session: AsyncSession, token: RefreshToken):
-    await session.execute(
-        update(RefreshToken)
-        .where(
-            RefreshToken.user_id == token.user_id,
-            RefreshToken.family_id == token.family_id,
-            RefreshToken.revoked_at.is_(None),
-        )
-        .values(revoked_at=datetime.now(UTC))
-    )
-
-
-async def logout_refresh_token(session: AsyncSession, raw: str) -> None:
+async def logout_refresh_token(session: AsyncSession, raw: str) -> UUID | None:
     """Use a fresh session. Any generation identifies the family, including on retries."""
     async with session.begin():
         token = await _locked_token(session, raw)
         if token is not None:
-            await _revoke_family(session, token)
+            await revoke_locked(session, token.user_id, token.family_id)
+            return token.family_id
 
 
-async def rotate_refresh_token(session: AsyncSession, raw: str, lifetime: timedelta) -> str | None:
+async def rotate_token_pair(
+    session: AsyncSession, raw: str, lifetime: timedelta
+) -> tuple[str, RefreshToken] | None:
     """Use a fresh session. Commit replay revocation before returning a denial."""
     async with session.begin():
         token = await _locked_token(session, raw)
         if token is None:
             return None
-        if token.replaced_by_id is not None:
-            await _revoke_family(session, token)
+        if token.used_at is not None or token.replaced_by_id is not None:
+            await revoke_locked(session, token.user_id, token.family_id)
             return None
         now = datetime.now(UTC)
         if token.revoked_at is not None or now >= min(token.expires_at, token.family_expires_at):
+            return None
+        device = await session.get(AuthSession, token.family_id, populate_existing=True)
+        if device.revoked_at is not None or device.expires_at <= now:
             return None
         raw, replacement = _new_token(
             token.user_id, token.family_id, lifetime, token.family_expires_at
         )
         session.add(replacement)
         await session.flush()
+        device.last_used_at = now
+        device.expires_at = replacement.expires_at
+        token.used_at = now
         token.revoked_at = now
         token.replaced_by_id = replacement.id
-        return raw
+        return raw, replacement
+
+
+async def rotate_refresh_token(session: AsyncSession, raw: str, lifetime: timedelta) -> str | None:
+    issued = await rotate_token_pair(session, raw, lifetime)
+    return issued[0] if issued else None
