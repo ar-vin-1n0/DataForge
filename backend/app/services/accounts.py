@@ -1,13 +1,12 @@
-from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from app.models import OrganizationMember, RefreshToken
+from app.models import OrganizationMember
 from app.models.enums import OrganizationRole
 from app.services.memberships import protect_admin_memberships, protect_owner
+from app.services.sessions import revoke_locked
 from app.services.tenant_access import lock_organization, lock_users
 
 
@@ -30,9 +29,5 @@ async def deactivate_account(session: AsyncSession, actor_id: UUID):
             await protect_owner(session, org_id, actor_id)
         await protect_admin_memberships(session, org_id, actor_id)
     user.is_active = False
-    await session.execute(
-        update(RefreshToken)
-        .where(RefreshToken.user_id == actor_id, RefreshToken.revoked_at.is_(None))
-        .values(revoked_at=datetime.now(UTC))
-    )
+    await revoke_locked(session, actor_id)
     await session.flush()

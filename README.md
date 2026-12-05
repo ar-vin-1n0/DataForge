@@ -8,14 +8,15 @@ Install Docker with the Compose v2 plugin. Run these commands from the repositor
 
 ```sh
 cp .env.example .env
+printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
 docker compose up --build -d --wait
 docker compose exec api alembic upgrade head
 docker compose exec api alembic current
 ```
 
-Expect `0003_tenant_lifecycle (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
+Expect `0004_auth_sessions (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
-Compose uses a named volume for PostgreSQL. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
+Compose uses a named volume for PostgreSQL. When upgrading from Week 2, add a generated `JWT_SECRET` to the existing `.env` once. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
 ## Verify the running services
 
@@ -35,7 +36,39 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0003_tenant_lifecycle`.
+With the sample settings the row contains `dataforge` and `0004_auth_sessions`.
+
+## Authentication API
+
+Send JSON to `/api/v1/auth`. Register with `username`, `email`, and a 12–256 character `password`. Registration returns the public account profile. Login creates a separate device session on every success.
+
+| Method | Route under `/api/v1/auth` | Credentials | Result |
+| --- | --- | --- | --- |
+| POST | `/register` | Registration JSON | 201 with profile |
+| POST | `/login` | Email and password JSON | Access JWT and refresh/CSRF cookies |
+| POST | `/refresh` | Refresh cookie and CSRF header | New JWT and rotated cookies |
+| POST | `/logout` | Refresh cookie and CSRF header | 204, current device revoked |
+| POST | `/logout-all` | Bearer JWT | 204, all devices revoked |
+| GET | `/me` | Bearer JWT | Current user |
+| GET | `/sessions` | Bearer JWT | Active devices and session IDs |
+| DELETE | `/sessions/{id}` | Bearer JWT | 204, selected device revoked |
+
+Use HTTPS for the browser client and serve it on the API's origin. Keep the access token in memory and send it as `Authorization: Bearer <token>`. The refresh token is a Secure, HttpOnly, SameSite=Strict cookie. For refresh and logout, read the current `__Host-dataforge-csrf` cookie and send its value in `X-CSRF-Token`. Read it again after rotation. Serialize refresh requests in the client because presenting a consumed refresh token revokes that device.
+
+The defaults are 15 minutes for an HS256 access token, seven days for a refresh token, and 30 days for the absolute session lifetime. Passwords use Argon2id. PostgreSQL stores refresh-token hashes and is authoritative for session revocation, including account deactivation. Redis DB 0 caches revoked identifiers and enforces per-minute registration, login and refresh limits. A limit returns 429 with `Retry-After`. When Redis is unavailable those three endpoints return 503. Existing bearer authentication and logout continue using PostgreSQL.
+
+### Workspace permissions
+
+Workspace routes depend on `workspace_access(Permission.…)` from `app/api/dependencies.py`. It checks the bearer session and the existing tenant-scoped permission policy. An active organization and explicit workspace membership are required. Archived workspaces allow reads and authorized restoration.
+
+| Action | Viewer | Contributor | Editor | Admin |
+| --- | --- | --- | --- | --- |
+| View workspace and datasets | Yes | Yes | Yes | Yes |
+| Edit an existing draft | — | — | Yes | Yes |
+| Publish a dataset | — | — | — | Yes |
+| Manage workspace members | — | — | — | Yes |
+
+`GET /api/v1/workspaces/{workspace_id}` uses the view permission. `POST /api/v1/workspaces/{workspace_id}/members` accepts a `user_id` and `role` and uses the member-management permission. Draft editing and publishing use `DATASET_UPDATE` and `DATASET_PUBLISH` when dataset routes are added.
 
 ## Week 2 relationships
 
@@ -73,6 +106,13 @@ Run these commands against a migrated test database. The lifecycle tests use ind
 ```sh
 docker compose exec -T api python - < backend/tests/test_tenant_models.py
 docker compose exec -T api python - < backend/tests/test_tenant_lifecycle.py
+```
+
+For the complete HTTP and service suite, install `backend/requirements-test.txt` in a Python 3.12 virtual environment. Point the backend settings at a test PostgreSQL database and a reachable Redis instance. From `backend/`, run:
+
+```sh
+alembic upgrade head
+python -m unittest discover -s tests -v
 ```
 
 ## Build behind a TLS-inspecting proxy
