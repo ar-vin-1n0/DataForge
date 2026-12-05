@@ -1,5 +1,7 @@
+import asyncio
 import base64
 import hashlib
+import re
 import unittest
 from ipaddress import IPv6Address
 from unittest.mock import AsyncMock, patch
@@ -8,11 +10,6 @@ from uuid import UUID, uuid4
 
 import httpx
 import jwt
-from redis.exceptions import ConnectionError as RedisConnectionError
-from sqlalchemy import delete
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlmodel import select
-
 from app.api.dependencies import CSRF_COOKIE, REFRESH_COOKIE
 from app.core.config import settings
 from app.core.permissions import WORKSPACE_PERMISSIONS, Permission
@@ -20,10 +17,15 @@ from app.database.connection import get_db
 from app.main import app
 from app.models import AuthSession, Organization, RefreshToken, User
 from app.models.enums import OrganizationRole, WorkspaceRole
+from app.services import otp
 from app.services.accounts import deactivate_account
 from app.services.memberships import grant_organization_membership
 from app.services.organizations import create_organization
 from app.services.workspaces import create_workspace
+from redis.exceptions import ConnectionError as RedisConnectionError
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlmodel import select
 
 BASE = "/api/v1/auth"
 
@@ -35,6 +37,10 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
         self.key = uuid4().hex
         self.org_ids = []
+        self.mail = AsyncMock()
+        mail = patch("app.services.notifications.email.send", self.mail)
+        mail.start()
+        self.addCleanup(mail.stop)
 
         async def db():
             async with self.sessions() as session:
@@ -69,13 +75,29 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
         res = await self.client.post(BASE + "/register", json=self.data(suffix))
         self.assertEqual(res.status_code, 201, res.text)
         self.assertNotIn("hashed_password", res.json())
-        return UUID(res.json()["id"])
+        challenge = self.confirmation(res)
+        verified = await self.client.post(BASE + "/verify-email/confirm", json=challenge)
+        self.assertEqual(verified.status_code, 200, verified.text)
+        return UUID(verified.json()["id"])
+
+    def confirmation(self, response):
+        body = self.mail.await_args.args[2]
+        code = re.search(r"code to .*? is (\d+)\.", body).group(1)
+        self.assertNotIn(code, response.text)
+        return {"challenge_id": response.json()["challenge_id"], "otp": code}
 
     async def login(self, client, suffix=""):
         data = self.data(suffix)
+        # Simulate a subsequent device sign-in after its resend cooldown.
+        await app.state.redis.delete(
+            f"auth:otp:cooldown:login:{otp.digest('address', data['email'])}"
+        )
         res = await client.post(
             BASE + "/login", json={"email": data["email"].upper(), "password": data["password"]}
         )
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertNotIn("access_token", res.json())
+        res = await client.post(BASE + "/login/confirm", json=self.confirmation(res))
         self.assertEqual(res.status_code, 200, res.text)
         self.assertNotIn("refresh_token", res.json())
         self.assertEqual(res.headers["cache-control"], "no-store")
@@ -272,6 +294,20 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             headers={"Origin": str(settings.oauth_public_origin).rstrip("/")},
         )
         self.assertEqual(approval.status_code, 303, approval.text)
+        pending = parse_qs(urlsplit(approval.headers["location"]).query)
+        self.assertNotIn("code", pending)
+        prompt = approval.headers["location"]
+        code = re.search(r" is (\d+)\.", self.mail.await_args.args[2]).group(1)
+        json_replay = await self.client.post(
+            BASE + "/login/confirm", json={"challenge_id": pending["challenge_id"][0], "otp": code}
+        )
+        self.assertEqual(json_replay.status_code, 401)
+        approval = await self.client.post(
+            prompt,
+            data={**form, "password": code},
+            headers={"Origin": str(settings.oauth_public_origin).rstrip("/")},
+        )
+        self.assertEqual(approval.status_code, 303, approval.text)
         callback = parse_qs(urlsplit(approval.headers["location"]).query)
         self.assertEqual(callback["state"], [params["state"]])
         exchange = {
@@ -325,3 +361,192 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(Permission.DATASET_PUBLISH in perms, role == WorkspaceRole.ADMIN)
             self.assertEqual(Permission.MEMBER_MANAGE in perms, role == WorkspaceRole.ADMIN)
+
+    async def test_codes_are_scoped_bounded_and_single_use(self):
+        signup = await self.client.post(BASE + "/register", json=self.data())
+        verify = self.confirmation(signup)
+        credentials = {k: self.data()[k] for k in ("email", "password")}
+        self.assertEqual(
+            (await self.client.post(BASE + "/login", json=credentials)).status_code, 401
+        )
+        self.assertEqual(
+            (await self.client.post(BASE + "/forgot-password/verify", json=verify)).status_code, 401
+        )
+        results = await asyncio.gather(
+            *(self.client.post(BASE + "/verify-email/confirm", json=verify) for _ in range(2))
+        )
+        self.assertEqual(sorted(r.status_code for r in results), [200, 401])
+        login = await self.client.post(BASE + "/login", json=credentials)
+        confirm = self.confirmation(login)
+        self.assertNotIn(REFRESH_COOKIE, self.client.cookies)
+        again = await self.client.post(BASE + "/login", json=credentials)
+        self.assertEqual(again.status_code, 429)
+        self.assertIn("retry-after", again.headers)
+        wrong = {**confirm, "otp": "xxxxxx"}
+        for _ in range(settings.otp_max_attempts):
+            self.assertEqual(
+                (await self.client.post(BASE + "/login/confirm", json=wrong)).status_code, 401
+            )
+        self.assertEqual(
+            (await self.client.post(BASE + "/login/confirm", json=confirm)).status_code, 401
+        )
+
+    async def test_recovery_rotates_password_and_revokes_existing_sessions(self):
+        uid = await self.register()
+        headers = await self.login(self.client)
+        unknown = await self.client.post(
+            BASE + "/forgot-password", json={"email": self.data("unknown")["email"]}
+        )
+        reset = await self.client.post(
+            BASE + "/forgot-password", json={"email": self.data()["email"]}
+        )
+        self.assertEqual(reset.status_code, 200, reset.text)
+        self.assertEqual(unknown.status_code, reset.status_code)
+        self.assertEqual(unknown.json().keys(), reset.json().keys())
+        self.assertEqual(unknown.json()["message"], reset.json()["message"])
+        code = self.confirmation(reset)
+        results = await asyncio.gather(
+            *(self.client.post(BASE + "/forgot-password/verify", json=code) for _ in range(2))
+        )
+        self.assertEqual(sorted(r.status_code for r in results), [200, 401])
+        payload = {
+            "reset_token": next(r for r in results if r.status_code == 200).json()["reset_token"],
+            "new_password": "replacement secure password",
+        }
+        results = await asyncio.gather(
+            *(self.client.post(BASE + "/reset-password", json=payload) for _ in range(2))
+        )
+        self.assertEqual(sorted(r.status_code for r in results), [204, 401])
+        self.assertEqual((await self.client.get(BASE + "/me", headers=headers)).status_code, 401)
+        self.assertEqual(
+            (await self.client.post(BASE + "/refresh", headers=self.csrf(self.client))).status_code,
+            401,
+        )
+        async with self.sessions() as s:
+            user = await s.get(User, uid)
+            self.assertIsNotNone(user.email_verified_at)
+            self.assertIsNotNone(user.password_changed_at)
+            self.assertIsNotNone(user.last_login_at)
+
+    async def test_scoped_tenant_routes_and_invitation_delivery(self):
+        await self.register()
+        owner = await self.login(self.client)
+        member_id = await self.register("m")
+        member = await self.login(await self.device(), "m")
+        root = "/api/v1"
+        tenant = await self.client.post(
+            root + "/organizations", json={"name": "First", "slug": self.key}, headers=owner
+        )
+        self.assertEqual(tenant.status_code, 201, tenant.text)
+        oid = tenant.json()["id"]
+        self.org_ids.append(UUID(oid))
+        org = f"{root}/organizations/{oid}"
+        ws = await self.client.post(
+            org + "/workspaces", json={"name": "Example", "slug": "test"}, headers=owner
+        )
+        self.assertEqual(ws.status_code, 201, ws.text)
+        workspace = root + "/workspaces/" + ws.json()["id"]
+        self.assertEqual((await self.client.get(org + "/members", headers=member)).status_code, 403)
+        self.assertEqual(
+            (await self.client.get(root + "/users/me/organizations", headers=member)).json(), []
+        )
+        invite = await self.client.post(
+            root + "/invitations",
+            json={
+                "organization_id": oid,
+                "organization_role": "member",
+                "email": self.data("m")["email"],
+            },
+            headers=owner,
+        )
+        self.assertEqual(invite.status_code, 201, invite.text)
+        token = self.mail.await_args.args[2].splitlines()[-1]
+        self.assertNotIn(token, invite.text)
+        self.assertNotIn("token_hash", invite.text)
+        results = await asyncio.gather(
+            *(
+                self.client.post(
+                    root + "/invitations/accept", json={"token": token}, headers=member
+                )
+                for _ in range(2)
+            )
+        )
+        self.assertEqual(sorted(r.status_code for r in results), [200, 409])
+        self.assertEqual((await self.client.get(org + "/workspaces", headers=member)).json(), [])
+        self.assertEqual(
+            (await self.client.get(workspace + "/invitations", headers=member)).status_code, 403
+        )
+        self.assertEqual(
+            (
+                await self.client.patch(
+                    org + "/members/" + str(member_id), json={"role": "owner"}, headers=member
+                )
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            (await self.client.get(org + "/members?limit=1", headers=member)).status_code, 200
+        )
+        self.assertEqual(
+            (await self.client.post(workspace + "/archive", headers=owner)).status_code, 204
+        )
+        self.assertEqual(
+            (
+                await self.client.patch(workspace, json={"name": "Denied"}, headers=owner)
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            (await self.client.post(workspace + "/restore", headers=owner)).status_code, 204
+        )
+        self.assertEqual(
+            (await self.client.patch(org, json={"description": "New"}, headers=owner)).json()[
+                "name"
+            ],
+            "First",
+        )
+        self.assertEqual(
+            (await self.client.get(root + "/workspaces?archived=false", headers=owner)).json()[0][
+                "id"
+            ],
+            ws.json()["id"],
+        )
+
+    async def test_profile_password_change_and_deactivation(self):
+        await self.register()
+        headers = await self.login(self.client)
+        me = "/api/v1/users/me"
+        changed = await self.client.patch(me, json={"full_name": "Ada"}, headers=headers)
+        self.assertEqual(changed.json()["full_name"], "Ada")
+        new = "a different long password"
+        body = {"current_password": "wrong", "new_password": new}
+        self.assertEqual(
+            (
+                await self.client.post(me + "/change-password", json=body, headers=headers)
+            ).status_code,
+            403,
+        )
+        body["current_password"] = self.data()["password"]
+        self.assertEqual(
+            (
+                await self.client.post(me + "/change-password", json=body, headers=headers)
+            ).status_code,
+            204,
+        )
+        self.assertEqual((await self.client.get(me, headers=headers)).status_code, 401)
+        address = self.data()["email"]
+        await app.state.redis.delete("auth:otp:cooldown:login:" + otp.digest("address", address))
+        challenge = await self.client.post(
+            BASE + "/login", json={"email": address, "password": new}
+        )
+        tokens = await self.client.post(BASE + "/login/confirm", json=self.confirmation(challenge))
+        headers = {"Authorization": "Bearer " + tokens.json()["access_token"]}
+        self.assertEqual(
+            (
+                await self.client.post(
+                    me + "/deactivate", json={"current_password": new}, headers=headers
+                )
+            ).status_code,
+            204,
+        )
+        self.assertEqual((await self.client.get(me, headers=headers)).status_code, 401)

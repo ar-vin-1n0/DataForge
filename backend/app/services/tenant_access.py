@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
+from app.core.exceptions import Conflict
 from app.core.permissions import (
     OrganizationPermission,
     Permission,
@@ -26,7 +27,7 @@ async def lock_users(session: AsyncSession, *ids: UUID) -> dict[UUID, User]:
         )
     ).all()
     if len(users) != len(set(ids)):
-        raise ValueError("Unknown user")
+        raise Conflict("Unknown user")
     return {user.id: user for user in users}
 
 
@@ -35,7 +36,7 @@ async def lock_organization(session: AsyncSession, organization_id: UUID) -> Org
         Organization, organization_id, with_for_update=True, populate_existing=True
     )
     if org is None:
-        raise ValueError("Unknown organization")
+        raise PermissionError()
     return org
 
 
@@ -44,7 +45,7 @@ async def lock_workspace(session: AsyncSession, workspace_id: UUID) -> Workspace
         select(Workspace.organization_id).where(Workspace.id == workspace_id)
     )
     if org_id is None:
-        raise ValueError("Unknown workspace")
+        raise PermissionError()
     await lock_organization(session, org_id)
     return await session.get(Workspace, workspace_id, populate_existing=True)
 

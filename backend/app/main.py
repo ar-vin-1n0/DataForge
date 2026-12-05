@@ -9,6 +9,7 @@ from scalar_fastapi import get_scalar_api_reference
 from app.api.router import router
 from app.api.routes.oauth import CLIENT_ID
 from app.core.config import settings
+from app.core.exceptions import install_handlers
 from app.core.redis import connect_redis
 from app.database.connection import engine
 
@@ -24,13 +25,14 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="DataForge", lifespan=lifespan)
+install_handlers(app)
 app.include_router(router)
 
 
 @app.middleware("http")
 async def no_store_auth(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith(("/api/v1/auth/", "/api/v1/oauth/")):
+    if request.url.path.startswith("/api/v1/"):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Pragma"] = "no-cache"
     return response
@@ -40,7 +42,7 @@ async def no_store_auth(request: Request, call_next):
 async def validation_error(request: Request, exc: RequestValidationError):
     if request.url.path == "/api/v1/oauth/token":
         return JSONResponse({"error": "invalid_request"}, status_code=400)
-    if request.url.path.startswith(("/api/v1/auth/", "/api/v1/oauth/")):
+    if request.url.path.startswith("/api/v1/"):
         # Validation errors may contain the submitted password in their input.
         return JSONResponse(
             status_code=422,

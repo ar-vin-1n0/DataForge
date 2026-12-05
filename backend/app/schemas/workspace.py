@@ -3,6 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from app.models.enums import WorkspaceRole
+from app.schemas.organization import ResourceCreate, ResourceUpdate
 
 
 class WorkspaceResponse(BaseModel):
@@ -12,6 +13,7 @@ class WorkspaceResponse(BaseModel):
     name: str
     slug: str
     is_archived: bool
+    description: str | None
 
 
 class GrantMember(BaseModel):
@@ -23,3 +25,19 @@ class GrantMember(BaseModel):
 class MemberResponse(GrantMember):
     model_config = ConfigDict(from_attributes=True)
     workspace_id: UUID
+
+
+class WorkspaceCreate(ResourceCreate):
+    pass
+
+
+class WorkspaceUpdate(ResourceUpdate):
+    pass
+
+
+class WorkspaceRoleUpdate(BaseModel):
+    role: WorkspaceRole
+
+
+class RecoverAdmin(BaseModel):
+    user_id: UUID

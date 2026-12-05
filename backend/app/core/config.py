@@ -1,6 +1,13 @@
 from pathlib import Path
 
-from pydantic import Field, HttpUrl, SecretStr, field_validator
+from pydantic import (
+    EmailStr,
+    Field,
+    HttpUrl,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -27,6 +34,31 @@ class Settings(BaseSettings):
     refresh_token_days: int = Field(default=7, gt=0)
     session_max_days: int = Field(default=30, gt=0)
     redis_url: str = "redis://localhost:6379/0"
+
+    smtp_host: str = "mailpit"
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from_email: EmailStr = "notifications@example.com"
+    smtp_from_name: str = "DataForge"
+    smtp_use_tls: bool = False
+    otp_secret: SecretStr = Field(min_length=32)
+    otp_length: int = Field(default=6, ge=6, le=10)
+    otp_expiry_seconds: int = Field(default=300, gt=0)
+    otp_max_attempts: int = Field(default=5, gt=0)
+    otp_resend_cooldown: int = Field(default=60, gt=0)
+    otp_max_sends_per_hour: int = Field(default=5, gt=0)
+    password_reset_expiry_seconds: int = Field(default=300, gt=0)
+    email_verification_required: bool = True
+    login_otp_required: bool = True
+
+    @model_validator(mode="after")
+    def validate_secrets(self):
+        if self.otp_secret == self.jwt_secret:
+            raise ValueError("Generate independent JWT and OTP secrets")
+        if self.smtp_username and (not self.smtp_password or not self.smtp_use_tls):
+            raise ValueError("Authenticated SMTP requires a password and STARTTLS")
+        return self
 
     oauth_public_origin: HttpUrl = HttpUrl("http://127.0.0.1:8002")
 

@@ -1,11 +1,22 @@
 from fastapi import APIRouter
 
-from app.api.routes import auth, oauth, system, workspaces
+from app.api.routes import (
+    auth,
+    invitations,
+    oauth,
+    organizations,
+    system,
+    users,
+    workspaces,
+)
 
 api_v1 = APIRouter(prefix="/api/v1")
 api_v1.include_router(auth.router)
 api_v1.include_router(oauth.router)
+api_v1.include_router(organizations.router)
 api_v1.include_router(workspaces.router)
+api_v1.include_router(invitations.router)
+api_v1.include_router(users.router)
 
 router = APIRouter()
 router.include_router(system.router)

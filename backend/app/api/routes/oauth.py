@@ -6,26 +6,37 @@ from typing import Annotated, Literal
 from urllib.parse import urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+)
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import EmailStr, SecretStr
 from redis.exceptions import RedisError
 
 from app.api.dependencies import DB, Cache, client_ip, limit_login
 from app.core.config import settings
+from app.core.exceptions import InvalidChallenge
 from app.core.security import issue_access
-from app.models import AuthSession, User
+from app.models import AuthSession
 from app.schemas.auth import LoginRequest, TokenResponse
-from app.services.auth import authenticate
+from app.schemas.otp import OTPConfirm
+from app.services import auth, otp
+from app.services.notifications import notification
 
 router = APIRouter(prefix="/oauth", tags=["OAuth2"])
 CLIENT_ID = "dataforge-scalar"
 CODE_TTL = 120
 LOGIN_FORM = """<!doctype html><html lang="en"><meta charset="utf-8">
 <title>Authorize Scalar · DataForge</title><main><h1>Authorize Scalar</h1>
-<p>Sign in to let the DataForge API reference make requests with your workspace permissions.</p>
+<p>{instruction}</p>
 <form method="post"><label>Email <input type="email" name="email" autocomplete="username" required></label>
-<label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+<label>{label} <input type="password" name="password" autocomplete="{autocomplete}" required></label>
 <button type="submit">Sign in and authorize</button></form></main></html>"""
 PAGE_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -57,8 +68,20 @@ def grant_key(code: str, challenge: str) -> str:
 
 
 @router.get("/authorize", response_class=HTMLResponse)
-async def authorize(challenge: Challenge):
-    return HTMLResponse(LOGIN_FORM, headers=PAGE_HEADERS)
+async def authorize(challenge: Challenge, challenge_id: UUID | None = None):
+    if challenge_id:
+        form = LOGIN_FORM.format(
+            instruction="Enter your email and the one-time code sent to your inbox.",
+            label="Email code",
+            autocomplete="one-time-code",
+        )
+    else:
+        form = LOGIN_FORM.format(
+            instruction="Sign in to let the DataForge API reference make requests with your workspace permissions.",
+            label="Password",
+            autocomplete="current-password",
+        )
+    return HTMLResponse(form, headers=PAGE_HEADERS)
 
 
 @router.post("/authorize", response_class=RedirectResponse, status_code=303)
@@ -70,18 +93,34 @@ async def approve(
     cache: Cache,
     email: Annotated[EmailStr, Form(max_length=255)],
     password: Annotated[SecretStr, Form(min_length=1, max_length=256)],
+    challenge_id: UUID | None = None,
 ):
     if request.headers.get("origin") != str(settings.oauth_public_origin).rstrip("/"):
         raise HTTPException(403, "Same-origin authorization required")
-    await limit_login(cache, request, email)
+    binding = otp.digest(
+        "scalar", challenge, state, settings.oauth_redirect_uri, str(email).lower()
+    )
     async with db.begin():
-        user = await authenticate(db, LoginRequest(email=email, password=password))
-        if user is None:
-            raise HTTPException(401, "Invalid credentials")
-        uid = str(user.id)
+        if challenge_id is None:
+            await limit_login(cache, request, email)
+            user, pending = await auth.begin_login(
+                db, cache, LoginRequest(email=email, password=password), binding=binding
+            )
+            if pending:
+                query = dict(request.query_params, challenge_id=str(pending.challenge_id))
+                return RedirectResponse(
+                    f"{request.url.path}?{urlencode(query)}", status_code=303, headers=PAGE_HEADERS
+                )
+        else:
+            if len(password.get_secret_value()) != settings.otp_length:
+                raise InvalidChallenge()
+            user = await auth.confirm_login(
+                db, cache, OTPConfirm(challenge_id=challenge_id, otp=password), binding=binding
+            )
+        grant = f"{user.id}:{otp.account_version(user)}"
     code = secrets.token_urlsafe(32)
     try:
-        await cache.set(grant_key(code, challenge), uid, ex=CODE_TTL)
+        await cache.set(grant_key(code, challenge), grant, ex=CODE_TTL)
     except RedisError as exc:
         raise HTTPException(503, "Authorization temporarily unavailable") from exc
     query = urlencode({"code": code, "state": state})
@@ -107,6 +146,7 @@ def token_error(error: str):
 
 @router.post("/token", response_model=TokenResponse)
 async def exchange(
+    background: BackgroundTasks,
     request: Request,
     db: DB,
     cache: Cache,
@@ -126,16 +166,23 @@ async def exchange(
         .rstrip("=")
     )
     try:
-        uid = await cache.getdel(grant_key(code, challenge))
+        grant = await cache.getdel(grant_key(code, challenge))
     except RedisError as exc:
         raise HTTPException(503, "Authorization temporarily unavailable") from exc
-    if uid is None:
+    if grant is None:
         return token_error("invalid_grant")
     async with db.begin():
-        user = await db.get(User, UUID(uid), with_for_update=True)
-        if user is None or not user.is_active:
+        uid, separator, version = grant.partition(":")
+        if not separator:
+            return token_error("invalid_grant")
+        try:
+            user = await otp.locked_account(db, UUID(uid), version)
+        except InvalidChallenge:
+            return token_error("invalid_grant")
+        if settings.email_verification_required and not user.is_verified:
             return token_error("invalid_grant")
         deadline = datetime.now(UTC) + timedelta(minutes=settings.jwt_access_minutes)
+        user.last_login_at = datetime.now(UTC)
         device = AuthSession(
             user_id=user.id,
             expires_at=deadline,
@@ -145,4 +192,7 @@ async def exchange(
         db.add(device)
         await db.flush()
         access, ttl = issue_access(user.id, device.id, deadline)
+    background.add_task(
+        notification.alert, user.email, "New DataForge login", "A device signed in through Scalar."
+    )
     return TokenResponse(access_token=access, expires_in=ttl)
