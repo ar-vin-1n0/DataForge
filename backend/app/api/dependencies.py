@@ -1,24 +1,30 @@
 import hmac
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from ipaddress import ip_address
 from typing import Annotated
 from uuid import UUID
 
 import jwt
 from fastapi import Depends, Header, HTTPException, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import OAuth2AuthorizationCodeBearer
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 from app.core.permissions import Permission, has_workspace_permission
-from app.core.redis import revoked
+from app.core.redis import rate_limit, revoked
 from app.core.security import AccessClaims, csrf_for, read_access
 from app.database.connection import get_db
 from app.models import AuthSession, User
 
 DB = Annotated[AsyncSession, Depends(get_db)]
-bearer = HTTPBearer(auto_error=False)
+bearer = OAuth2AuthorizationCodeBearer(
+    authorizationUrl="api/v1/oauth/authorize",
+    tokenUrl="api/v1/oauth/token",
+    scheme_name="DataForgeOAuth2",
+    auto_error=False,
+)
 REFRESH_COOKIE = "__Host-dataforge-refresh"
 CSRF_COOKIE = "__Host-dataforge-csrf"
 
@@ -45,12 +51,12 @@ class Principal:
 async def current_principal(
     db: DB,
     cache: Cache,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    token: Annotated[str | None, Depends(bearer)],
 ) -> Principal:
-    if credentials is None:
+    if not token:
         raise unauthorized()
     try:
-        claims = read_access(credentials.credentials)
+        claims = read_access(token)
     except (jwt.InvalidTokenError, ValueError, TypeError, OverflowError) as exc:
         raise unauthorized() from exc
     if await revoked(cache, claims.sid, claims.jti):
@@ -106,3 +112,15 @@ def require_json(request: Request) -> None:
         != "application/json"
     ):
         raise HTTPException(415, "Use application/json")
+
+
+def client_ip(request: Request) -> str | None:
+    try:
+        return str(ip_address(request.client.host)) if request.client else None
+    except ValueError:
+        return None
+
+
+async def limit_login(cache: Redis, request: Request, email: str):
+    await rate_limit(cache, "login-ip", client_ip(request) or "unknown", 30)
+    await rate_limit(cache, "login-account", email.lower(), 10)

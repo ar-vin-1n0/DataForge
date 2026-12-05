@@ -36,19 +36,24 @@ async def register(db: AsyncSession, data: RegisterRequest) -> User:
     return user
 
 
+async def authenticate(db: AsyncSession, data: LoginRequest) -> User | None:
+    user = await db.scalar(
+        select(User)
+        .where(func.lower(func.btrim(User.email)) == func.lower(str(data.email)))
+        .with_for_update()
+    )
+    valid = await run_in_threadpool(
+        verify_password,
+        data.password.get_secret_value(),
+        user.hashed_password if user else None,
+    )
+    return user if valid and user and user.is_active else None
+
+
 async def login(db: AsyncSession, data: LoginRequest, ip: str | None, agent: str | None):
     async with db.begin():
-        user = await db.scalar(
-            select(User)
-            .where(func.lower(func.btrim(User.email)) == func.lower(str(data.email)))
-            .with_for_update()
-        )
-        valid = await run_in_threadpool(
-            verify_password,
-            data.password.get_secret_value(),
-            user.hashed_password if user else None,
-        )
-        if not valid or user is None or not user.is_active:
+        user = await authenticate(db, data)
+        if user is None:
             return None
         return await start_token_family(
             db,

@@ -1,7 +1,9 @@
+import base64
 import hashlib
 import unittest
 from ipaddress import IPv6Address
 from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import httpx
@@ -223,6 +225,74 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(res.status_code, expected, res.text)
         self.assertGreater(int(res.headers["retry-after"]), 0)
+
+    async def test_scalar_oauth_code_exchange(self):
+        await self.register()
+        scalar = await self.client.get("/scalar")
+        self.assertEqual(scalar.status_code, 200)
+        self.assertIn("Scalar.createApiReference", scalar.text)
+        spec = (await self.client.get("/openapi.json")).json()
+        flow = spec["components"]["securitySchemes"]["DataForgeOAuth2"]["flows"][
+            "authorizationCode"
+        ]
+        self.assertEqual(spec["paths"][BASE + "/me"]["get"]["security"], [{"DataForgeOAuth2": []}])
+        verifier = uuid4().hex + uuid4().hex
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+            .decode()
+            .rstrip("=")
+        )
+        params = {
+            "client_id": "dataforge-scalar",
+            "redirect_uri": settings.oauth_redirect_uri,
+            "state": uuid4().hex,
+            "response_type": "code",
+            "code_challenge_method": "S256",
+            "code_challenge": challenge,
+        }
+        authorize = "/" + flow["authorizationUrl"]
+        self.assertEqual((await self.client.get(authorize, params=params)).status_code, 200)
+        self.assertEqual(
+            (
+                await self.client.get(
+                    authorize, params={**params, "redirect_uri": "https://example.org/"}
+                )
+            ).status_code,
+            400,
+        )
+        form = self.data()
+        form.pop("username")
+        self.assertEqual(
+            (await self.client.post(authorize, params=params, data=form)).status_code, 403
+        )
+        approval = await self.client.post(
+            authorize,
+            params=params,
+            data=form,
+            headers={"Origin": str(settings.oauth_public_origin).rstrip("/")},
+        )
+        self.assertEqual(approval.status_code, 303, approval.text)
+        callback = parse_qs(urlsplit(approval.headers["location"]).query)
+        self.assertEqual(callback["state"], [params["state"]])
+        exchange = {
+            "code": callback["code"][0],
+            "grant_type": "authorization_code",
+            "client_id": params["client_id"],
+            "redirect_uri": params["redirect_uri"],
+            "code_verifier": verifier,
+        }
+        token_url = "/" + flow["tokenUrl"]
+        wrong = await self.client.post(token_url, data={**exchange, "code_verifier": "a" * 43})
+        self.assertEqual(wrong.json(), {"error": "invalid_grant"})
+        token = await self.client.post(token_url, data=exchange)
+        self.assertEqual(token.status_code, 200, token.text)
+        self.assertEqual((await self.client.post(token_url, data=exchange)).status_code, 400)
+        headers = {"Authorization": "Bearer " + token.json()["access_token"]}
+        self.assertEqual((await self.client.get(BASE + "/me", headers=headers)).status_code, 200)
+        self.assertEqual(
+            (await self.client.post(BASE + "/logout-all", headers=headers)).status_code, 204
+        )
+        self.assertEqual((await self.client.get(BASE + "/me", headers=headers)).status_code, 401)
 
     async def test_workspace_dependency_and_role_matrix(self):
         owner, viewer = await self.register(), await self.register("v")

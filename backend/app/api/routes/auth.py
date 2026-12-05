@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from ipaddress import ip_address
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -11,6 +10,8 @@ from app.api.dependencies import (
     Cache,
     Current,
     RefreshCookie,
+    client_ip,
+    limit_login,
     require_json,
     unauthorized,
 )
@@ -23,13 +24,6 @@ from app.schemas.session import SessionResponse
 from app.services import auth, refresh_tokens, sessions
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
-
-
-def client_ip(request: Request) -> str | None:
-    try:
-        return str(ip_address(request.client.host)) if request.client else None
-    except ValueError:
-        return None
 
 
 def token_response(response: Response, issued: tuple[str, RefreshToken]) -> TokenResponse:
@@ -62,8 +56,7 @@ async def register(data: RegisterRequest, request: Request, db: DB, cache: Cache
 @router.post("/login", response_model=TokenResponse, dependencies=[Depends(require_json)])
 async def login(data: LoginRequest, request: Request, response: Response, db: DB, cache: Cache):
     ip = client_ip(request)
-    await rate_limit(cache, "login-ip", ip or "unknown", 30)
-    await rate_limit(cache, "login-account", data.email.lower(), 10)
+    await limit_login(cache, request, data.email)
     issued = await auth.login(db, data, ip, request.headers.get("user-agent", "")[:512] or None)
     if issued is None:
         raise unauthorized()
