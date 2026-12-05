@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from .invitation import Invitation
     from .organization import Organization
     from .refresh_token import RefreshToken
+    from .session import AuthSession
     from .workspace import Workspace
 
 
@@ -54,6 +55,9 @@ class User(SQLModel, table=True):
     )
     created_workspaces: list["Workspace"] = Relationship(
         back_populates="creator", passive_deletes="all"
+    )
+    sessions: list["AuthSession"] = Relationship(
+        back_populates="user", cascade_delete=True, passive_deletes=True
     )
     refresh_tokens: list["RefreshToken"] = Relationship(
         back_populates="user", cascade_delete=True, passive_deletes=True

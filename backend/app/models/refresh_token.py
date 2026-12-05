@@ -8,12 +8,19 @@ from sqlmodel import Field, Relationship, SQLModel
 from .timestamps import timestamp_now
 
 if TYPE_CHECKING:
+    from .session import AuthSession
     from .user import User
 
 
 class RefreshToken(SQLModel, table=True):
     __tablename__ = "refresh_tokens"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["family_id", "user_id"],
+            ["sessions.id", "sessions.user_id"],
+            name="fk_refresh_session_owner",
+            ondelete="CASCADE",
+        ),
         UniqueConstraint("id", "user_id", "family_id", name="uq_refresh_token_id_user_family"),
         ForeignKeyConstraint(
             ["replaced_by_id", "user_id", "family_id"],
@@ -30,11 +37,16 @@ class RefreshToken(SQLModel, table=True):
     family_id: UUID = Field(index=True)
     expires_at: datetime = Field(sa_type=DateTime(timezone=True))
     family_expires_at: datetime = Field(sa_type=DateTime(timezone=True))
+    used_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     revoked_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     replaced_by_id: UUID | None = Field(default=None, unique=True)
     created_at: datetime = timestamp_now()
 
     user: "User" = Relationship(back_populates="refresh_tokens")
+    auth_session: "AuthSession" = Relationship(
+        back_populates="refresh_tokens",
+        sa_relationship_kwargs={"foreign_keys": "RefreshToken.family_id"},
+    )
     replacement: Optional["RefreshToken"] = Relationship(
         back_populates="predecessor",
         sa_relationship_kwargs={

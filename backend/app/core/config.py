@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -21,6 +21,12 @@ class Settings(BaseSettings):
     postgres_db: str
     postgres_user: str
     postgres_password: SecretStr
+
+    jwt_secret: SecretStr = Field(min_length=32)
+    jwt_access_minutes: int = Field(default=15, gt=0)
+    refresh_token_days: int = Field(default=7, gt=0)
+    session_max_days: int = Field(default=30, gt=0)
+    redis_url: str = "redis://localhost:6379/0"
 
     @property
     def database_url(self) -> URL:
