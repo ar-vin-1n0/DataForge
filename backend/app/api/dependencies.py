@@ -80,11 +80,13 @@ async def current_principal(
 Current = Annotated[Principal, Depends(current_principal)]
 
 
-def workspace_access(permission: Permission):
+def workspace_access(permission: Permission, *, lock_for_write: bool = False):
     """Authorize the authenticated user against the workspace UUID in the route."""
 
     async def check(workspace_id: UUID, current: Current, db: DB) -> Principal:
-        if not await has_workspace_permission(db, current.user.id, workspace_id, permission):
+        if not await has_workspace_permission(
+            db, current.user.id, workspace_id, permission, lock_for_write=lock_for_write
+        ):
             raise HTTPException(403, "Workspace permission required")
         return current
 

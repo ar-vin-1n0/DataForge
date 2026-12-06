@@ -550,3 +550,101 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             204,
         )
         self.assertEqual((await self.client.get(me, headers=headers)).status_code, 401)
+
+    async def test_ingestion_workspace_lifecycle(self):
+        import io
+        import json
+
+        from openpyxl import Workbook
+        from pydantic import SecretStr
+
+        uid = await self.register()
+        self.client.headers.update(await self.login(self.client))
+        async with self.sessions.begin() as db:
+            org = await create_organization(db, uid, "Ingestion", self.key)
+            self.org_ids.append(org.id)
+            ws = await create_workspace(db, uid, org.id, "First", "first")
+            other = await create_workspace(db, uid, org.id, "Other", "other")
+        root = f"/api/v1/workspaces/{ws.id}/datasets"
+        other_root = root.replace(str(ws.id), str(other.id))
+        book = Workbook()
+        book.active.append(["item", "qty"])
+        book.active.append(["pear", 2])
+        excel = io.BytesIO()
+        book.save(excel)
+        for name, content in [
+            ("test.xlsx", excel.getvalue()),
+            ("test.json", b'[{"item":"pear","qty":2}]'),
+            ("test.csv", b"item,qty\npear,2\napple,10\n"),
+        ]:
+            res = await self.client.post(
+                root + "/uploads", data={"name": "Fruit"}, files={"file": (name, content)}
+            )
+            self.assertEqual(res.status_code, 201, res.text)
+            upload = res.json()
+            path = root + "/" + upload["dataset_id"]
+            self.assertEqual(
+                (await self.client.get(path + "/preview?limit=1")).json()[0]["data"],
+                {"item": "pear", "qty": 2},
+            )
+            suffix = "/uploads/" + upload["id"] + "/file"
+            self.assertEqual((await self.client.get(root + suffix)).content, content)
+            self.assertEqual((await self.client.get(other_root + suffix)).status_code, 404)
+            self.assertEqual(
+                (await self.client.get(path.replace(root, other_root) + "/records")).status_code,
+                404,
+            )
+        self.assertEqual(len((await self.client.get(root + "/uploads")).json()), 3)
+        bad = await self.client.post(
+            root + "/uploads", data={"name": "bad"}, files={"file": ("bad.csv", b"a,a\n1,2")}
+        )
+        self.assertEqual(bad.status_code, 422)
+        self.assertEqual(len((await self.client.get(root)).json()), 3)
+        rows = (await self.client.get(path + "/records?sort=qty&descending=true&limit=1")).json()
+        self.assertEqual(rows[0]["data"]["qty"], 10)
+        record = path + "/records/" + rows[0]["id"]
+        self.assertEqual(
+            (await self.client.patch(record, json={"data": {"qty": "wrong"}})).status_code, 422
+        )
+        self.assertEqual(
+            (await self.client.patch(record, json={"data": {"qty": 4}})).json()["data"]["item"],
+            "apple",
+        )
+        self.assertEqual(len((await self.client.get(path + "/records?q=pear")).json()), 1)
+        cols = (await self.client.get(path + "/columns")).json()
+        qty = next(c for c in cols if c["name"] == "qty")
+        column_url = path + "/columns/" + qty["id"]
+        rejected = await self.client.put(column_url, json={"name": "units", "kind": "boolean"})
+        self.assertEqual(rejected.status_code, 422)
+        renamed = await self.client.put(column_url, json={"name": "units", "kind": "number"})
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        self.assertEqual((await self.client.get(record)).json()["data"]["units"], 4)
+        self.assertEqual(qty["kind"], "integer")
+        self.assertEqual(
+            (await self.client.delete(path + "/columns/" + qty["id"])).status_code, 204
+        )
+        self.assertNotIn("units", (await self.client.get(record)).json()["data"])
+        dsn = settings.database_url.set(drivername="postgresql").render_as_string(
+            hide_password=False
+        )
+        sources = {
+            str(ws.id): {
+                "versions": {"type": "postgres", "dsn": dsn, "table": "alembic_version"},
+                "feed": {"type": "rest", "url": "https://example.com/feed"},
+            }
+        }
+        with patch.object(settings, "ingestion_connectors", SecretStr(json.dumps(sources))):
+            res = await self.client.post(root + "/connectors", json={"connector": "versions"})
+            self.assertEqual(res.status_code, 201, res.text)
+            self.assertEqual(res.json()["row_count"], 1)
+            with patch("app.services.connectors.HTTPSConnection") as transport:
+                upstream = transport.return_value.getresponse.return_value
+                upstream.status = 200
+                upstream.read.return_value = b'[{"value":true}]'
+                res = await self.client.post(root + "/connectors", json={"connector": "feed"})
+                self.assertEqual(res.status_code, 201, res.text)
+                transport.return_value.request.assert_called_once_with("GET", "/feed", headers={})
+            res = await self.client.post(other_root + "/connectors", json={"connector": "versions"})
+            self.assertEqual(res.status_code, 404)
+        self.assertEqual((await self.client.delete(path)).status_code, 204)
+        self.assertEqual((await self.client.get(root + suffix)).status_code, 404)

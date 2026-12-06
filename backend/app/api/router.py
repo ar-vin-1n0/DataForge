@@ -2,15 +2,21 @@ from fastapi import APIRouter
 
 from app.api.routes import (
     auth,
+    datasets,
     invitations,
     oauth,
     organizations,
+    records,
     system,
+    uploads,
     users,
     workspaces,
 )
 
 api_v1 = APIRouter(prefix="/api/v1")
+api_v1.include_router(uploads.router)
+api_v1.include_router(datasets.router)
+api_v1.include_router(records.router)
 api_v1.include_router(auth.router)
 api_v1.include_router(oauth.router)
 api_v1.include_router(organizations.router)

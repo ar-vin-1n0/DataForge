@@ -21,6 +21,7 @@ _base_config = SettingsConfigDict(
 
 
 class Settings(BaseSettings):
+    ingestion_connectors: SecretStr = SecretStr("{}")
     model_config = _base_config
 
     postgres_host: str = "localhost"
