@@ -21,6 +21,7 @@ _base_config = SettingsConfigDict(
 
 
 class Settings(BaseSettings):
+    celery_broker_url: str = "redis://localhost:6379/1"
     ingestion_connectors: SecretStr = SecretStr("{}")
     model_config = _base_config
 

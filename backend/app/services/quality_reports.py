@@ -11,7 +11,7 @@ from app.services.transformations.engine import read_table
 from app.services.validation import inspect
 
 
-async def run(db, dataset_id):
+async def run(db, dataset_id, *, commit=True, checkpoint=None):
     schema, records = await read_table(db, dataset_id)
     rules = (
         await db.scalars(select(ValidationRule).where(ValidationRule.dataset_id == dataset_id))
@@ -24,8 +24,13 @@ async def run(db, dataset_id):
         report.invalid += 1
         counts.update(issue["code"] for issue in issues)
         db.add(ValidationError(report_id=report.id, record_id=row.id, data=row.data, issues=issues))
+    if checkpoint:
+        await checkpoint(80, "Validated draft records")
     report.counts = dict(counts)
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return report
 
 

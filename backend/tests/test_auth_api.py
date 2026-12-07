@@ -637,7 +637,7 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             res = await self.client.post(root + "/connectors", json={"connector": "versions"})
             self.assertEqual(res.status_code, 201, res.text)
             self.assertEqual(res.json()["row_count"], 1)
-            with patch("app.services.connectors.HTTPSConnection") as transport:
+            with patch("app.services.connectors.rest_api.HTTPSConnection") as transport:
                 upstream = transport.return_value.getresponse.return_value
                 upstream.status = 200
                 upstream.read.return_value = b'[{"value":true}]'
@@ -768,3 +768,185 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(archived.status_code, 204)
         self.assertEqual((await self.client.post(out + "/snapshots")).status_code, 403)
         self.assertEqual((await self.client.get(out + "/snapshots/1")).status_code, 200)
+
+    async def test_background_jobs_and_versions(self):
+        import os
+        from contextlib import nullcontext
+
+        from app.models import Transformation, Upload
+        from app.services import jobs
+
+        uid = await self.register()
+        self.client.headers.update(await self.login(self.client))
+        async with self.sessions.begin() as db:
+            org = await create_organization(db, uid, "Jobs", self.key)
+            self.org_ids.append(org.id)
+            ws = await create_workspace(db, uid, org.id, "Processing", "main")
+        root = f"/api/v1/workspaces/{ws.id}"
+        live = os.environ.get("TEST_LIVE_CELERY") == "1"
+
+        async def finished(response):
+            self.assertEqual(response.status_code, 202, response.text)
+            jid = response.json()["id"]
+            if not live:
+                await jobs.execute_job(jid)
+            for _ in range(100):
+                status = (await self.client.get(root + "/jobs/" + jid)).json()
+                if status["status"] in ("failed", "succeeded"):
+                    break
+                await asyncio.sleep(0.1)
+            self.assertEqual(status["status"], "succeeded", status)
+            self.assertEqual(status["progress"], 100)
+            await jobs.execute_job(jid)
+            logs = (await self.client.get(root + "/jobs/" + jid + "/logs")).json()
+            self.assertEqual(sum(l["message"] == "Completed" for l in logs), 1)
+            return UUID(status["result_id"])
+
+        with nullcontext() if live else patch.object(jobs, "dispatch", AsyncMock()):
+            upload_id = await finished(
+                await self.client.post(
+                    root + "/jobs/imports",
+                    data={"name": "Example"},
+                    files={"file": ("example.csv", b"name,value\nsample,5\n")},
+                )
+            )
+            async with self.sessions() as db:
+                dataset_id = (await db.get(Upload, upload_id)).dataset_id
+            dataset = root + "/datasets/" + str(dataset_id)
+            await finished(
+                await self.client.post(
+                    root + "/jobs/validation", json={"dataset_id": str(dataset_id)}
+                )
+            )
+            tid = await finished(
+                await self.client.post(
+                    root + "/jobs/transform",
+                    json={
+                        "dataset_id": str(dataset_id),
+                        "pipeline": {
+                            "name": "Derived",
+                            "steps": [{"op": "rename", "column": "name", "new_name": "label"}],
+                        },
+                    },
+                )
+            )
+        async with self.sessions() as db:
+            derived = (await db.get(Transformation, tid)).output_dataset_id
+        edges = (await self.client.get(root + f"/datasets/{derived}/lineage")).json()
+        self.assertEqual(edges[0]["source_id"], str(dataset_id))
+        self.assertEqual((await self.client.post(dataset + "/versions")).status_code, 201)
+        self.assertEqual((await self.client.get(dataset + "/state")).json()["state"], "published")
+        row = (await self.client.get(dataset + "/preview")).json()[0]
+        await self.client.patch(dataset + "/records/" + row["id"], json={"data": {"value": 10}})
+        self.assertEqual((await self.client.get(dataset + "/state")).json()["state"], "draft")
+        await self.client.post(dataset + "/versions")
+        compared = await self.client.get(dataset + "/versions/compare?before=1&after=2")
+        self.assertEqual(compared.json()["modified"], [row["id"]])
+        self.assertEqual((await self.client.post(dataset + "/versions/1/restore")).status_code, 204)
+        self.assertEqual((await self.client.get(dataset + "/preview")).json(), [row])
+        changes = (await self.client.get(dataset + "/changes")).json()
+        self.assertIn("restore.v1", [x["action"] for x in changes])
+        with patch.object(jobs, "dispatch", AsyncMock()):
+            queued = await self.client.post(
+                root + "/jobs/validation", json={"dataset_id": str(dataset_id)}
+            )
+            jid = queued.json()["id"]
+            self.assertEqual(
+                (await self.client.post(root + "/jobs/" + jid + "/cancel")).json()["status"],
+                "cancelled",
+            )
+            await jobs.execute_job(jid)
+            self.assertIsNone((await self.client.get(root + "/jobs/" + jid)).json()["result_id"])
+            bad = await self.client.post(
+                root + "/jobs/imports", data={"name": "Bad"}, files={"file": ("bad.csv", b"a,a\n")}
+            )
+            await jobs.execute_job(bad.json()["id"])
+            self.assertEqual(
+                (await self.client.get(root + "/jobs/" + bad.json()["id"])).json()["status"],
+                "failed",
+            )
+
+    async def test_job_recovery_and_inflight_cancel(self):
+        from app.models import Job
+        from app.services import job_recovery, jobs
+
+        uid = await self.register()
+        self.client.headers.update(await self.login(self.client))
+        async with self.sessions.begin() as db:
+            org = await create_organization(db, uid, "Recovery", self.key)
+            self.org_ids.append(org.id)
+            ws = await create_workspace(db, uid, org.id, "Processing", "main")
+        root = f"/api/v1/workspaces/{ws.id}/jobs"
+
+        async def submit():
+            with patch.object(jobs, "dispatch", AsyncMock()):
+                r = await self.client.post(
+                    root + "/imports", data={"name": "File"}, files={"file": ("x.csv", b"a\n1\n")}
+                )
+            self.assertEqual(r.status_code, 202, r.text)
+            return r.json()["id"]
+
+        interrupted = await submit()
+        async with self.sessions.begin() as db:
+            item = await db.get(Job, UUID(interrupted))
+            item.status = "running"
+            item.attempt = 1
+
+        async def redeliver(jid, kind):
+            await jobs.execute_job(str(jid))
+
+        with patch.object(job_recovery, "dispatch", redeliver):
+            await job_recovery.recover()
+        state = (await self.client.get(root + "/" + interrupted)).json()
+        self.assertEqual((state["attempt"], state["status"]), (2, "succeeded"))
+        jid = await submit()
+        processed = asyncio.Event()
+        resume = asyncio.Event()
+        original = jobs.HANDLERS["file"]
+
+        async def pause(db, job, checkpoint):
+            result = await original(db, job, checkpoint)
+            processed.set()
+            await resume.wait()
+            return result
+
+        with patch.dict(jobs.HANDLERS, {"file": pause}):
+            task = asyncio.create_task(jobs.execute_job(jid))
+            try:
+                await asyncio.wait_for(processed.wait(), 10)
+                res = await self.client.post(root + "/" + jid + "/cancel")
+                self.assertEqual(res.status_code, 200, res.text)
+            finally:
+                resume.set()
+                await task
+        self.assertEqual((await self.client.get(root + "/" + jid)).json()["status"], "cancelled")
+        history = await self.client.get(f"/api/v1/workspaces/{ws.id}/datasets/uploads")
+        self.assertEqual(len(history.json()), 1)
+        import json
+
+        from pydantic import SecretStr
+
+        sources = {
+            str(ws.id): {
+                "versions": {
+                    "type": "postgres",
+                    "dsn": settings.database_url.set(drivername="postgresql").render_as_string(
+                        hide_password=False
+                    ),
+                    "table": "alembic_version",
+                }
+            }
+        }
+        base = f"/api/v1/workspaces/{ws.id}/connectors"
+        with (
+            patch.object(settings, "ingestion_connectors", SecretStr(json.dumps(sources))),
+            patch.object(jobs, "dispatch", AsyncMock()),
+        ):
+            created = await self.client.post(base, json={"name": "DB", "source": "versions"})
+            self.assertEqual(created.status_code, 201, created.text)
+            cid = created.json()["id"]
+            queued = await self.client.post(root + "/connectors", json={"connector_id": cid})
+            await jobs.execute_job(queued.json()["id"])
+            status = (await self.client.get(root + "/" + queued.json()["id"])).json()
+            self.assertEqual(status["status"], "succeeded")
+            self.assertEqual((await self.client.delete(base + "/" + cid)).status_code, 204)

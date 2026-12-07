@@ -38,7 +38,8 @@ services:
   api:
     env_file: .env
     build: ./backend
-    environment:
+    environment: &backend_environment
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/1}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       JWT_SECRET: ${JWT_SECRET:?generate JWT_SECRET in .env}
       OAUTH_PUBLIC_ORIGIN: ${OAUTH_PUBLIC_ORIGIN:-http://127.0.0.1:${API_PORT:-8002}}
@@ -62,6 +63,26 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+
+  worker:
+    build: ./backend
+    env_file: .env
+    environment: *backend_environment
+    command: celery -A app.tasks.celery_app:celery worker --concurrency=2 --loglevel=INFO
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  scheduler:
+    build: ./backend
+    env_file: .env
+    environment: *backend_environment
+    command: celery -A app.tasks.celery_app:celery beat --schedule=/tmp/dataforge-beat --loglevel=INFO
+    depends_on:
+      redis:
+        condition: service_healthy
 
 volumes:
   postgres_data:

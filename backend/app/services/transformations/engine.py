@@ -27,7 +27,7 @@ async def read_table(db, dataset_id):
     return schema, records
 
 
-async def transform(db, workspace_id, dataset_id, request):
+async def transform(db, workspace_id, dataset_id, request, *, commit=True, checkpoint=None):
     # Draft writers lock their parent dataset. Lock all input datasets in UUID order.
     sources = {dataset_id} | {
         s.other_dataset_id for s in request.steps if s.op in ("join", "merge")
@@ -64,6 +64,10 @@ async def transform(db, workspace_id, dataset_id, request):
                     raise ValueError("Result exceeds 16 MiB")
         except (ValueError, ArithmeticError, TypeError, HTTPException) as exc:
             raise HTTPException(422, f"Step {i} ({step.op}) failed: {exc}") from exc
+        if checkpoint:
+            await checkpoint(
+                35 + int(50 * i / len(request.steps)), f"Completed transformation step {i}"
+            )
     output = await datasets.create(db, workspace_id, request.name)
     db.add_all(DatasetColumn(dataset_id=output.id, name=k, kind=v) for k, v in schema.items())
     db.add_all(DraftRecord(dataset_id=output.id, data=row) for row in rows)
@@ -73,5 +77,8 @@ async def transform(db, workspace_id, dataset_id, request):
         configuration=request.model_dump(mode="json"),
     )
     db.add(job)
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return job
