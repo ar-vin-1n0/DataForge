@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Pipeline builder · DataForge</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font:
+        15px/1.5 Inter,
+        system-ui,
+        sans-serif;
+      color: #182b30;
+      background: #f3f6f5;
+    }
+    header {
+      background: #163936;
+      color: white;
+      padding: 16px max(5vw, 20px);
+      font-weight: 700;
+    }
+    main {
+      max-width: 1180px;
+      margin: auto;
+      padding: 24px;
+    }
+    h1 {
+      font-size: 34px;
+      margin: 8px 0 20px;
+    }
+    h2 {
+      font-size: 20px;
+      margin: 0 0 12px;
+    }
+    section,
+    article {
+      border: 1px solid #ccd8d5;
+      background: white;
+      border-radius: 10px;
+      padding: 18px;
+      margin: 12px 0;
+    }
+    label {
+      display: grid;
+      gap: 4px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    input,
+    select,
+    textarea,
+    button {
+      font: inherit;
+      border: 1px solid #a1b2ae;
+      border-radius: 5px;
+      padding: 8px;
+      color: inherit;
+    }
+    textarea {
+      min-height: 80px;
+      font-family: monospace;
+    }
+    button {
+      background: white;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .primary {
+      background: #14675c;
+      color: white;
+      border-color: #14675c;
+    }
+    .row,
+    nav {
+      display: flex;
+      gap: 12px;
+      align-items: end;
+      flex-wrap: wrap;
+    }
+    .row label {
+      flex: 1;
+      min-width: 120px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) minmax(300px, 2fr);
+      gap: 16px;
+    }
+    .node {
+      display: block;
+      width: 100%;
+      text-align: left;
+      margin: 8px 0;
+      border-left: 4px solid #7aafa7;
+    }
+    .node[aria-pressed="true"] {
+      background: #e1f3ee;
+      border-color: #287b6a;
+    }
+    .node small {
+      display: block;
+      color: #47635e;
+    }
+    #editor label {
+      margin: 10px 0;
+    }
+    output {
+      display: block;
+      min-height: 24px;
+      color: #254b46;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 3px solid #edaf58;
+    }
+    @media (max-width: 650px) {
+      .layout {
+        display: block;
+      }
+      main {
+        padding: 14px;
+      }
+    }
+  </style>
+  <header>DataForge</header>
+  <main>
+    <h1>Pipeline builder</h1>
+    <section>
+      <div class="row">
+        <label>Workspace ID<input id="workspace" /></label
+        ><label
+          >Access token<input
+            id="token"
+            type="password"
+            autocomplete="off" /></label
+        ><button id="connect">Load workspace</button>
+      </div>
+    </section>
+    <section>
+      <nav>
+        <label
+          >Saved pipelines<select id="saved">
+            <option value="">New pipeline</option>
+          </select></label
+        ><button id="open">Open</button>
+      </nav>
+      <div class="row">
+        <label>Pipeline name<input id="name" value="Untitled pipeline" /></label
+        ><label
+          >Maximum attempts<input
+            type="number"
+            id="attempts"
+            min="1"
+            max="5"
+            value="3"
+        /></label>
+      </div>
+    </section>
+    <div class="layout">
+      <section>
+        <h2>Workflow</h2>
+        <div id="graph"></div>
+        <div class="row">
+          <label
+            >Operation<select id="kind">
+              <option value="dataset">Dataset input</option>
+              <option value="connector">Connector import</option>
+              <option value="validate">Validate records</option>
+              <option value="transform">Transform records</option>
+              <option value="review">Request review</option>
+            </select></label
+          ><button id="add">Add step</button>
+        </div>
+      </section>
+      <section id="editor"><h2>Step settings</h2></section>
+    </div>
+    <nav>
+      <button class="primary" id="save">Save pipeline</button
+      ><button id="run">Run saved pipeline</button
+      ><button id="history">Run history</button>
+    </nav>
+    <section>
+      <h2>Weekly schedule</h2>
+      <div class="row">
+        <label
+          >Day (UTC)<select id="weekday">
+            <option>Monday</option>
+            <option>Tuesday</option>
+            <option>Wednesday</option>
+            <option>Thursday</option>
+            <option>Friday</option>
+            <option>Saturday</option>
+            <option>Sunday</option>
+          </select></label
+        ><label
+          >Time (UTC)<input
+            id="clock"
+            type="time"
+            value="09:00"
+            required /></label
+        ><button id="schedule">Set schedule</button
+        ><button id="unschedule">Disable schedule</button>
+      </div>
+      <p id="next"></p>
+    </section>
+    <output id="status" aria-live="polite"></output>
+    <pre id="results"></pre>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id);
+    let steps = [],
+      selected = null,
+      pipelineId = null,
+      workspaceId = null;
+    function field(tag, label, value, onchange, choices) {
+      const wrapper = document.createElement("label"),
+        input = document.createElement(tag);
+      wrapper.textContent = label;
+      if (choices)
+        for (const choice of choices) input.add(new Option(choice, choice));
+      input.value = value;
+      input.oninput = () => onchange(input.value);
+      wrapper.append(input);
+      el("editor").append(wrapper);
+      return input;
+    }
+    function graph() {
+      el("graph").replaceChildren();
+      for (const step of steps) {
+        const node = document.createElement("button");
+        node.className = "node";
+        node.setAttribute("aria-pressed", String(step === selected));
+        node.textContent = step.key + " · " + step.operation.kind;
+        const deps = [
+          ...new Set([step.operation.source, ...step.requires].filter(Boolean)),
+        ];
+        if (deps.length) {
+          const link = document.createElement("small");
+          link.textContent = "← " + deps.join(", ");
+          node.append(link);
+        }
+        node.onclick = () => {
+          selected = step;
+          draw();
+        };
+        el("graph").append(node);
+      }
+    }
+    const transforms = {
+      deduplicate: { keys: [] },
+      rename: { column: "", new_name: "" },
+      remove: { column: "" },
+      filter: { column: "", equals: "" },
+      fill: { column: "", value: "" },
+      convert: { column: "", kind: "text" },
+      merge: { other_dataset_id: "" },
+      join: {
+        other_dataset_id: "",
+        left_key: "",
+        right_key: "",
+        mode: "inner",
+      },
+      aggregate: { group_by: "", column: "", function: "sum", output: "" },
+      calculate: { left: "", right: "", operator: "add", output: "" },
+    };
+    function transformFields(pipeline) {
+      pipeline.steps.forEach((item, index) => {
+        const label = document.createElement("h3");
+        label.textContent = "Operation " + (index + 1);
+        el("editor").append(label);
+        field(
+          "select",
+          "Transformation",
+          item.op,
+          (v) => {
+            pipeline.steps[index] = {
+              op: v,
+              ...structuredClone(transforms[v]),
+            };
+            draw();
+          },
+          Object.keys(transforms),
+        );
+        for (const [key, value] of Object.entries({
+          ...transforms[item.op],
+          ...item,
+        })) {
+          if (key === "op") continue;
+          const options = {
+            kind: ["text", "integer", "number", "boolean", "json"],
+            mode: ["inner", "left"],
+            function: ["count", "sum", "mean"],
+            operator: ["add", "subtract", "multiply", "divide"],
+          }[key];
+          if (options) {
+            field("select", key, value, (v) => (item[key] = v), options);
+            continue;
+          }
+          const jsonValue = key === "equals" || key === "value";
+          field(
+            "input",
+            key === "keys"
+              ? "Deduplication columns (comma-separated)"
+              : key.replaceAll("_", " "),
+            key === "keys"
+              ? value.join(", ")
+              : jsonValue
+                ? JSON.stringify(value)
+                : value,
+            (v) => {
+              if (key === "keys")
+                item[key] = v
+                  .split(",")
+                  .map((x) => x.trim())
+                  .filter(Boolean);
+              else if (jsonValue) {
+                try {
+                  item[key] = JSON.parse(v);
+                } catch {
+                  item[key] = v;
+                }
+              } else item[key] = v;
+            },
+          );
+        }
+        if (pipeline.steps.length > 1) {
+          const remove = document.createElement("button");
+          remove.textContent = "Remove operation";
+          remove.onclick = () => {
+            pipeline.steps.splice(index, 1);
+            draw();
+          };
+          el("editor").append(remove);
+        }
+      });
+      const add = document.createElement("button");
+      add.textContent = "Add transformation";
+      add.onclick = () => {
+        pipeline.steps.push({ op: "deduplicate", keys: [] });
+        draw();
+      };
+      el("editor").append(add);
+    }
+    function draw() {
+      graph();
+      el("editor").replaceChildren();
+      const heading = document.createElement("h2");
+      heading.textContent = selected
+        ? "Configure " + selected.key
+        : "Step settings";
+      el("editor").append(heading);
+      if (!selected) return;
+      const step = selected,
+        op = step.operation,
+        others = steps.filter((s) => s !== step).map((s) => s.key);
+      if (op.kind === "dataset" || op.kind === "connector") {
+        const key = op.kind + "_id";
+        field(
+          "input",
+          op.kind === "dataset" ? "Dataset ID" : "Connector ID",
+          op[key],
+          (v) => (op[key] = v),
+        );
+      } else {
+        field(
+          "select",
+          "Input from step",
+          op.source,
+          (v) => {
+            op.source = v;
+            graph();
+          },
+          ["", ...others],
+        );
+      }
+      if (op.kind === "validate")
+        field(
+          "select",
+          "When invalid records are found",
+          op.stop_on_invalid ? "Block dependents" : "Continue",
+          (v) => (op.stop_on_invalid = v === "Block dependents"),
+          ["Block dependents", "Continue"],
+        );
+      if (op.kind === "transform") {
+        field(
+          "input",
+          "Output dataset name",
+          op.pipeline.name,
+          (v) => (op.pipeline.name = v),
+        );
+        transformFields(op.pipeline);
+      }
+      const box = document.createElement("fieldset"),
+        caption = document.createElement("legend");
+      caption.textContent = "Additional prerequisites";
+      box.append(caption);
+      for (const key of others) {
+        const label = document.createElement("label"),
+          input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = step.requires.includes(key);
+        input.onchange = () => {
+          step.requires = input.checked
+            ? [...step.requires, key]
+            : step.requires.filter((k) => k !== key);
+          graph();
+        };
+        label.append(input, document.createTextNode(key));
+        box.append(label);
+      }
+      el("editor").append(box);
+      const remove = document.createElement("button");
+      remove.textContent = "Remove step";
+      remove.onclick = () => {
+        steps = steps.filter((s) => s !== step);
+        for (const s of steps) {
+          s.requires = s.requires.filter((k) => k !== step.key);
+          if (s.operation.source === step.key) s.operation.source = "";
+        }
+        selected = steps[0];
+        draw();
+      };
+      el("editor").append(remove);
+    }
+    async function api(path, method = "GET", body) {
+      if (!workspaceId || el("workspace").value.trim() !== workspaceId)
+        throw Error("Load the workspace first.");
+      const res = await fetch(
+        "/api/v1/workspaces/" +
+          encodeURIComponent(workspaceId) +
+          "/pipelines" +
+          path,
+        {
+          method,
+          headers: {
+            Authorization: "Bearer " + el("token").value,
+            "Content-Type": "application/json",
+          },
+          body: body ? JSON.stringify(body) : undefined,
+        },
+      );
+      if (!res.ok) throw Error(await res.text());
+      return res.status === 204 ? null : res.json();
+    }
+    function action(id, fn) {
+      el(id).onclick = async () => {
+        try {
+          el("status").textContent = "";
+          await fn();
+        } catch (e) {
+          el("status").textContent = e.message;
+        }
+      };
+    }
+    function reset() {
+      pipelineId = null;
+      el("next").textContent = "";
+      steps = [];
+      selected = null;
+      el("name").value = "Untitled pipeline";
+      el("attempts").value = 3;
+      el("results").textContent = "";
+      draw();
+    }
+    async function loadList() {
+      const list = el("saved");
+      list.replaceChildren(new Option("New pipeline", ""));
+      for (let offset = 0; ; offset += 100) {
+        const page = await api("?limit=100&offset=" + offset);
+        for (const p of page) list.add(new Option(p.name, p.id));
+        if (page.length < 100) break;
+      }
+      list.value = pipelineId || "";
+    }
+    action("connect", async () => {
+      workspaceId = el("workspace").value.trim();
+      reset();
+      await loadList();
+      el("status").textContent = "Workspace loaded.";
+    });
+    action("open", async () => {
+      const id = el("saved").value;
+      if (!id) {
+        reset();
+        return;
+      }
+      const d = await api("/" + id);
+      pipelineId = id;
+      steps = d.steps;
+      selected = steps[0];
+      el("name").value = d.name;
+      el("attempts").value = d.max_attempts;
+      draw();
+      const rule = await api("/" + id + "/schedule");
+      el("next").textContent = rule
+        ? "Next run: " + rule.due_at
+        : "No active schedule";
+      if (rule) {
+        el("weekday").selectedIndex = rule.weekday;
+        el("clock").value = [rule.hour, rule.minute]
+          .map((v) => String(v).padStart(2, "0"))
+          .join(":");
+      }
+    });
+    action("add", () => {
+      const kind = el("kind").value;
+      let i = 1;
+      while (steps.some((s) => s.key === kind + i)) i++;
+      const op = { kind };
+      if (kind === "dataset" || kind === "connector") op[kind + "_id"] = "";
+      else op.source = selected?.key || "";
+      if (kind === "validate") op.stop_on_invalid = true;
+      if (kind === "transform")
+        op.pipeline = { name: "Clean data", steps: [{ op: "deduplicate" }] };
+      selected = { key: kind + i, requires: [], operation: op };
+      steps.push(selected);
+      draw();
+    });
+    action("save", async () => {
+      const nodes = steps;
+      const d = await api(
+        pipelineId ? "/" + pipelineId : "",
+        pipelineId ? "PUT" : "POST",
+        {
+          name: el("name").value,
+          max_attempts: Number(el("attempts").value),
+          steps: nodes,
+        },
+      );
+      pipelineId = d.id;
+      await loadList();
+      el("next").textContent = "";
+      el("status").textContent =
+        "Pipeline saved. Set a schedule to enable weekly runs.";
+    });
+    action("run", async () => {
+      if (!pipelineId) throw Error("Save or open a pipeline first.");
+      const r = await api("/" + pipelineId + "/runs", "POST");
+      el("status").textContent = "Queued job " + r.job_id;
+    });
+    action("history", async () => {
+      if (!pipelineId) throw Error("Open a saved pipeline first.");
+      el("results").textContent = JSON.stringify(
+        await api("/" + pipelineId + "/runs"),
+        null,
+        2,
+      );
+    });
+    action("schedule", async () => {
+      if (!pipelineId) throw Error("Save or open a pipeline first.");
+      if (!el("clock").reportValidity()) return;
+      const [hour, minute] = el("clock").value.split(":").map(Number);
+      const rule = await api("/" + pipelineId + "/schedule", "PUT", {
+        weekday: el("weekday").selectedIndex,
+        hour,
+        minute,
+      });
+      el("next").textContent = "Next run: " + rule.due_at;
+    });
+    action("unschedule", async () => {
+      if (!pipelineId) throw Error("Open a saved pipeline first.");
+      await api("/" + pipelineId + "/schedule", "DELETE");
+      el("next").textContent = "No active schedule";
+    });
+    draw();
+  </script>
+</html>

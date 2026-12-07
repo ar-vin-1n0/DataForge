@@ -1,9 +1,10 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from scalar_fastapi import get_scalar_api_reference
 
 from app.api.router import router
@@ -78,4 +79,11 @@ async def scalar_docs(request: Request):
                 }
             },
         },
+    )
+
+
+@app.get("/pipeline-builder", include_in_schema=False)
+async def pipeline_builder():
+    return FileResponse(
+        Path(__file__).parent / "static" / "pipeline-builder.html", media_type="text/html"
     )

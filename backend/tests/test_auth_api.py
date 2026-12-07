@@ -1110,3 +1110,104 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
                 0
             ]
             self.assertEqual((log["attempts"], log["status"]), (2, "delivered"))
+
+    async def test_pipeline_automation_and_monitoring(self):
+        from datetime import UTC, datetime, timedelta
+
+        from app.models import Schedule
+        from app.services import jobs, scheduler
+
+        uid = await self.register()
+        self.client.headers.update(await self.login(self.client))
+        async with self.sessions.begin() as db:
+            org = await create_organization(db, uid, "Automation", self.key)
+            self.org_ids.append(org.id)
+            ws = await create_workspace(db, uid, org.id, "Main", "main")
+            other = await create_workspace(db, uid, org.id, "Other", "other")
+        root = f"/api/v1/workspaces/{ws.id}"
+        api = root + "/pipelines"
+        ds = (
+            await self.client.post(
+                root + "/datasets/uploads",
+                data={"name": "Sales"},
+                files={"file": ("sales.csv", b"x\n1\n1\n")},
+            )
+        ).json()["dataset_id"]
+        nodes = [
+            {"key": "review", "operation": {"kind": "review", "source": "clean"}},
+            {"key": "check", "operation": {"kind": "validate", "source": "input"}},
+            {"key": "input", "operation": {"kind": "dataset", "dataset_id": ds}},
+            {
+                "key": "clean",
+                "requires": ["check"],
+                "operation": {
+                    "kind": "transform",
+                    "source": "input",
+                    "pipeline": {"name": "Summary", "steps": [{"op": "deduplicate"}]},
+                },
+            },
+        ]
+        data = {"name": "Weekly sales", "steps": nodes, "max_attempts": 2}
+        cycle = {**data, "steps": [{**nodes[0], "requires": ["review"]}, *nodes[1:]]}
+        self.assertEqual((await self.client.post(api, json=cycle)).status_code, 422)
+        saved = await self.client.post(api, json=data)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        pid = saved.json()["id"]
+        path = api + "/" + pid
+        self.assertEqual(
+            (await self.client.get(path.replace(str(ws.id), str(other.id)))).status_code, 404
+        )
+
+        async def manual():
+            with patch.object(jobs, "dispatch", AsyncMock()):
+                r = await self.client.post(path + "/runs")
+            self.assertEqual(r.status_code, 202, r.text)
+            return r.json()["job_id"]
+
+        jid = await manual()
+        await jobs.execute_job(jid)
+        blocked = (await self.client.get(path + "/runs")).json()[0]
+        self.assertEqual(blocked["status"], "blocked", blocked)
+        self.assertEqual(blocked["outputs"]["review"]["status"], "skipped")
+        alerts = (await self.client.get(root + "/notifications?unread=true")).json()
+        self.assertTrue(
+            {"quality.invalid", "pipeline.blocked", "job.succeeded"} <= {n["kind"] for n in alerts}
+        )
+        read = await self.client.post(root + "/notifications/" + alerts[0]["id"] + "/read")
+        self.assertTrue(read.json()["is_read"])
+        nodes[1]["operation"]["stop_on_invalid"] = False
+        self.assertEqual((await self.client.put(path, json=data)).status_code, 200)
+        scheduled = await self.client.put(path + "/schedule", json={"weekday": 0, "hour": 9})
+        self.assertEqual(scheduled.status_code, 200, scheduled.text)
+        async with self.sessions.begin() as db:
+            schedule = await db.scalar(select(Schedule).where(Schedule.pipeline_id == UUID(pid)))
+            schedule.due_at = datetime.now(UTC) - timedelta(seconds=1)
+
+        async def tick():
+            async with self.sessions.begin() as db:
+                return await scheduler.tick_one(db, datetime.now(UTC))
+
+        due = [x for x in await asyncio.gather(tick(), tick()) if x]
+        self.assertEqual(len(due), 1)
+        await jobs.execute_job(str(due[0]))
+        scheduled = (await self.client.get(path + "/runs")).json()[0]
+        self.assertEqual(scheduled["trigger"], "scheduled")
+        self.assertEqual(scheduled["outputs"]["review"]["status"], "ok", scheduled)
+        jid = await manual()
+        with patch.dict(jobs.HANDLERS, {"pipeline": AsyncMock(side_effect=TimeoutError())}):
+            await jobs.execute_job(jid)
+            self.assertEqual(
+                (await self.client.get(root + "/jobs/" + jid)).json()["status"], "queued"
+            )
+            await jobs.execute_job(jid)
+            self.assertEqual(
+                (await self.client.get(root + "/jobs/" + jid)).json()["status"], "failed"
+            )
+        kinds = [n["kind"] for n in (await self.client.get(root + "/notifications")).json()]
+        self.assertIn("pipeline.failed", kinds)
+        counts = (await self.client.get(root + "/statistics")).json()
+        self.assertEqual(counts["pipeline.runs"], 3)
+        self.assertEqual(counts["ingest.rows"], 2)
+        actions = [a["action"] for a in (await self.client.get(root + "/audit")).json()]
+        self.assertIn("pipeline.scheduled", actions)
+        self.assertIn("pipeline.failed", actions)

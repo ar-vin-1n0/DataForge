@@ -116,7 +116,7 @@ async def cancel(
     job_id: UUID,
     current=Depends(workspace_access(Permission.JOB_CANCEL, lock_for_write=True)),
 ):
-    return await jobs.cancel(db, workspace_id, job_id)
+    return await jobs.cancel(db, workspace_id, job_id, current.user.id)
 
 
 @router.get("/{job_id}/logs", response_model=list[LogResponse], status_code=200)

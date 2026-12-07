@@ -15,7 +15,7 @@ docker compose exec api alembic upgrade head
 docker compose exec api alembic current
 ```
 
-Expect `0009_publication (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
+Expect `0010_automation (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
 Compose uses a named volume for PostgreSQL. For an existing installation, keep its JWT secret and add an independently generated `OTP_SECRET` to `.env` before recreating the API container. Existing unverified users can request a verification code with their registered email. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
@@ -37,7 +37,7 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0009_publication`.
+With the sample settings the row contains `dataforge` and `0010_automation`.
 
 ## Authentication API
 
@@ -281,3 +281,31 @@ Set `WEBHOOK_DESTINATIONS` in the private API and worker environments. It is a J
 The existing Celery scheduler checks pending deliveries every 15 seconds. A publication emits a `dataset.published` event with `id`, `dataset_id` and `version`. The receiver can use that version and its own dataset key to fetch the published records. Delivery is at least once. Deduplicate by event ID (`Idempotency-Key`) and return a 2xx response after accepting the event. Failed deliveries retry with exponential backoff for up to six attempts.
 
 Verify `X-DataForge-Signature` against `sha256=` followed by the hex HMAC-SHA256 of the timestamp header, a period, and the raw request body, using the shared destination secret. Compare in constant time and reject stale timestamps. The webhook URL and signing secret stay in the deployment environment.
+
+## Automate a workspace pipeline
+
+1. Apply migration `0010_automation` with the startup commands above. Run the API, Celery worker and Celery Beat scheduler.
+2. Open `/pipeline-builder`, enter your workspace ID and access token, and load the workspace. Add a dataset or connector as the first step. Select its output as the source for a validation, transformation or review step. Additional prerequisites let one step wait for several branches.
+3. Save and run the pipeline. Run history shows its trigger, attempt, job ID and step outputs. Use the job endpoint to inspect logs or cancel an active run. A validation gate with invalid rows blocks downstream steps and alerts the workspace. Independent branches can finish. The run then appears as `blocked`.
+4. Choose a weekly UTC time to automate the saved pipeline. Editing its definition clears the schedule. Save a new schedule to authorize the updated workflow. Runs already queued retain their original definitions.
+5. End a publishing workflow with a review step. A different workspace admin approves the submitted draft using the review endpoint. Approval publishes the version and queues deliveries to subscribed external applications.
+
+The REST endpoints use the prefix `/api/v1/workspaces/{workspace_id}`. For example, POST this definition to `/pipelines` after substituting your dataset UUID. Then POST to `/pipelines/{id}/runs` for a background run. Set `max_attempts` from 1 to 5 to bound retries.
+
+```json
+{
+  "name": "Supplier quality review",
+  "max_attempts": 3,
+  "steps": [
+    {"key": "supplier", "operation": {"kind": "dataset", "dataset_id": "81d2ea74-4df5-4b55-b87b-6df6e5d13245"}},
+    {"key": "quality", "operation": {"kind": "validate", "source": "supplier", "stop_on_invalid": true}},
+    {"key": "review", "operation": {"kind": "review", "source": "quality"}}
+  ]
+}
+```
+
+For Monday at 09:00 UTC, PUT `{"weekday":0,"hour":9,"minute":0}` to `/pipelines/{id}/schedule`. Beat checks due schedules every 30 seconds. After downtime, a missed schedule produces one catch-up run. Workers check the triggering user's permissions again at execution time.
+
+### Monitor a workspace
+
+GET `/notifications?unread=true` returns the signed-in user's unread alerts. POST to `/notifications/{id}/read` to mark one as read. Workspace admins can inspect `/audit` for individual events and `/statistics` for cumulative activity, including rows imported, validation results, pipeline runs, job outcomes and published versions. Counters start when the migration is deployed.

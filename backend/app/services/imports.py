@@ -2,7 +2,7 @@ from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from app.models import DatasetColumn, DraftRecord
-from app.services import datasets, storage
+from app.services import analytics, audit, datasets, storage
 from app.services.schema_detection import detect, scalar
 from app.utils.csv_parser import parse_csv
 from app.utils.json_parser import parse_json
@@ -55,6 +55,8 @@ async def ingest(
     db.add_all(DatasetColumn(dataset_id=dataset.id, name=k, kind=v) for k, v in types.items())
     db.add_all(DraftRecord(dataset_id=dataset.id, data=row) for row in rows)
     upload = storage.save(db, dataset.id, actor, filename, source, content, len(rows))
+    await analytics.increment(db, workspace_id, "ingest.rows", len(rows))
+    audit.record(db, workspace_id, actor, "dataset.imported", dataset.id)
     if commit:
         await db.commit()
     else:

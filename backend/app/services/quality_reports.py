@@ -5,6 +5,7 @@ from sqlmodel import select
 
 from app.models.validation_error import QualityReport, ValidationError
 from app.models.validation_rule import ValidationRule
+from app.services.notifications import alerts
 from app.services.transformations.engine import read_table
 from app.services.validation import inspect
 
@@ -25,6 +26,7 @@ async def run(db, dataset_id, *, commit=True, checkpoint=None):
     if checkpoint:
         await checkpoint(80, "Validated draft records")
     report.counts = dict(counts)
+    await alerts.quality(db, report)
     if commit:
         await db.commit()
     else:
