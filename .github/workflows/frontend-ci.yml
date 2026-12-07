@@ -1,0 +1,37 @@
+name: Studio browser workflows
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  studio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build and check frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run generate
+          git diff --exit-code -- src/api/generated.ts
+          npm test
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Start integrated stack
+        run: |
+          cp .env.example .env
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env
+          echo "OTP_SECRET=$(openssl rand -hex 32)" >> .env
+          docker compose build
+          docker compose up -d --wait db redis mailpit
+          docker compose run --rm api alembic upgrade head
+          docker compose up -d --wait
+      - name: Exercise the Nginx build with live services
+        working-directory: frontend
+        run: npm run e2e
+      - if: always()
+        run: docker compose down -v

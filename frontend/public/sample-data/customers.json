@@ -1,0 +1,5 @@
+[
+  { "name": "Avery", "region": "North", "active": true },
+  { "name": "Jo", "region": "West", "active": false },
+  { "name": "Sam", "region": "South", "active": true }
+]

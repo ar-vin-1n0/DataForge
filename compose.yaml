@@ -64,6 +64,14 @@ services:
       timeout: 5s
       retries: 12
 
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${STUDIO_PORT:-3000}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
   worker:
     build: ./backend
     env_file: .env

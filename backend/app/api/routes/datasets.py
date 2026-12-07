@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -34,13 +35,16 @@ async def list_datasets(
     workspace_id: UUID,
     db: DB,
     page: Page,
+    order: Literal["oldest", "recent"] = "oldest",
     current=Depends(workspace_access(Permission.DATASET_READ, lock_for_write=True)),
 ):
     return (
         await db.scalars(
             select(Dataset)
             .where(Dataset.workspace_id == workspace_id)
-            .order_by(Dataset.created_at, Dataset.id)
+            .order_by(
+                Dataset.created_at.desc() if order == "recent" else Dataset.created_at, Dataset.id
+            )
             .limit(page.limit)
             .offset(page.offset)
         )

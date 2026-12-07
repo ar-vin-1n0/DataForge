@@ -26,6 +26,7 @@ async def upload(
     name: Annotated[Name, Form()],
     file: UploadFile,
     db: DB,
+    sheet: Annotated[str | None, Form(max_length=31)] = None,
     current=Depends(workspace_access(Permission.DATASET_CREATE, lock_for_write=True)),
 ):
     filename = Path(file.filename or "").name
@@ -40,6 +41,7 @@ async def upload(
         await file.read(imports.MAX_BYTES + 1),
         Path(filename).suffix.lower()[1:],
         "file",
+        sheet=sheet,
     )
 
 
@@ -114,3 +116,19 @@ async def preview(
 ):
     await datasets.get(db, workspace_id, dataset_id)
     return await records.page(db, dataset_id, limit, 0)
+
+
+@router.post("/upload-preview")
+async def file_preview(
+    workspace_id: UUID,
+    file: UploadFile,
+    sheet: Annotated[str | None, Form(max_length=31)] = None,
+    current=Depends(workspace_access(Permission.DATASET_CREATE)),
+):
+    from app.utils.xlsx_parser import sheet_names
+
+    content = await file.read(imports.MAX_BYTES + 1)
+    format = Path(file.filename or "").suffix.lower()[1:]
+    rows, schema = await run_in_threadpool(imports.parse, content, format, sheet)
+    sheets = await run_in_threadpool(sheet_names, content) if format == "xlsx" else []
+    return {"columns": schema, "records": rows[:20], "total": len(rows), "sheets": sheets}

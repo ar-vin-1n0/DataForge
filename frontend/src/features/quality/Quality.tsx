@@ -1,0 +1,112 @@
+import { useState } from "react";
+import { api } from "../../api/client";
+import { Field, Panel, Collection, useAction } from "../../components/ui";
+import ActionForm, { type Input } from "../../components/ActionForm";
+export default function Quality({
+  path,
+  columns,
+  edit,
+  clean,
+}: {
+  path: string;
+  columns: string[];
+  edit: boolean;
+  clean: () => void;
+}) {
+  const [kind, k] = useState("required"),
+    [report, set] = useState<any>();
+  const a = useAction(),
+    base = path + "/validation";
+  const fields: Input[] = [
+    { key: "column", label: "Column", options: columns },
+  ];
+  if (["min", "max"].includes(kind))
+    fields.push({ key: "value", label: "Limit", type: "number" });
+  if (kind === "one_of")
+    fields.push({
+      key: "values",
+      label: "Allowed values (JSON array)",
+      type: "json",
+    });
+  return (
+    <>
+      <Panel title="Quality checks">
+        {edit && (
+          <button
+            className="primary"
+            disabled={a.busy}
+            onClick={() =>
+              a.run(
+                async () => set(await api(base + "/reports", "POST")),
+                "Validation complete",
+              )
+            }
+          >
+            Run validation
+          </button>
+        )}
+        <Collection
+          path={base + "/reports"}
+          fields={["created_at", "total", "invalid"]}
+          action={(r) => <button onClick={() => set(r)}>Inspect report</button>}
+        />
+        {report && (
+          <>
+            <h3>
+              {report.invalid} invalid of {report.total} records
+            </h3>
+            {report.counts?.duplicate && edit ? (
+              <button onClick={clean}>Preview duplicate removal →</button>
+            ) : null}
+            <Collection
+              key={report.id}
+              path={base + "/reports/" + report.id + "/invalid-records"}
+              fields={["data", "issues"]}
+            />
+          </>
+        )}
+      </Panel>
+      <Panel title="Validation rules">
+        <Collection
+          path={base + "/rules"}
+          fields={["definition"]}
+          action={
+            edit
+              ? (r) => (
+                  <button
+                    onClick={() =>
+                      a.run(
+                        () => api(base + "/rules/" + r.id, "DELETE"),
+                        "Rule removed",
+                      )
+                    }
+                  >
+                    Remove
+                  </button>
+                )
+              : undefined
+          }
+        />
+        {edit && (
+          <details>
+            <summary>Add rule</summary>
+            <Field label="Rule">
+              <select value={kind} onChange={(e) => k(e.target.value)}>
+                {["required", "unique", "min", "max", "one_of"].map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </Field>
+            <ActionForm
+              key={kind}
+              fields={fields}
+              label="Save rule"
+              submit={(v) => api(base + "/rules", "POST", { kind, ...v })}
+            />
+          </details>
+        )}
+      </Panel>
+      {a.feedback}
+    </>
+  );
+}

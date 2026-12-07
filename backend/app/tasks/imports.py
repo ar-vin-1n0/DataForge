@@ -34,6 +34,7 @@ async def perform(db, job, checkpoint):
         job.content,
         Path(p["filename"]).suffix.lower()[1:],
         "file",
+        sheet=p.get("sheet"),
         commit=False,
         checkpoint=checkpoint,
     )

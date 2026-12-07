@@ -21,7 +21,7 @@ async def quality(db, report):
     wid = await db.scalar(select(Dataset.workspace_id).where(Dataset.id == report.dataset_id))
     await analytics.increment(db, wid, "quality.reports")
     if report.invalid:
-        notify(
+        await notify(
             db,
             wid,
             await admins(db, wid),
@@ -38,7 +38,7 @@ async def terminal(db, job):
     if job.kind == "pipeline" and job.status == "failed":
         kind = "pipeline.failed"
         recipients.extend(await admins(db, job.workspace_id))
-    notify(
+    await notify(
         db,
         job.workspace_id,
         recipients,

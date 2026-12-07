@@ -23,3 +23,32 @@ async def export_version(
 ):
     await datasets.get(db, workspace_id, dataset_id, write=False)
     return await exports.download(await cache.published(db, dataset_id, version), format)
+
+
+@router.get("/draft/export")
+async def export_draft(
+    workspace_id: UUID,
+    dataset_id: UUID,
+    db: DB,
+    format: Format,
+    current=Depends(workspace_access(Permission.DATASET_READ, lock_for_write=True)),
+):
+    from types import SimpleNamespace
+
+    from fastapi import Response
+    from starlette.concurrency import run_in_threadpool
+
+    from app.services.transformations.engine import read_table
+
+    await datasets.get(db, workspace_id, dataset_id, write=True)
+    schema, rows = await read_table(db, dataset_id)
+    table = SimpleNamespace(columns=schema, records=[{"data": r.data} for r in rows])
+    body, mime = await run_in_threadpool(exports.render, table, format)
+    return Response(
+        body,
+        media_type=mime,
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'attachment; filename="{dataset_id}-draft.{format}"',
+        },
+    )

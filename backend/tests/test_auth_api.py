@@ -1211,3 +1211,141 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
         actions = [a["action"] for a in (await self.client.get(root + "/audit")).json()]
         self.assertIn("pipeline.scheduled", actions)
         self.assertIn("pipeline.failed", actions)
+
+    async def test_studio_onboarding_permissions_preview_and_conflicts(self):
+        await self.register()
+        self.client.headers.update(await self.login(self.client))
+        path = "/api/v1/users/me/onboarding"
+        first, replay = await asyncio.gather(
+            *[
+                self.client.post(
+                    path, json={"mode": "business", "organization": "Ops", "workspace": "Main"}
+                )
+                for _ in range(2)
+            ]
+        )
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json(), replay.json())
+        wid = first.json()["workspace_id"]
+        root = "/api/v1/workspaces/" + wid
+        org = (await self.client.get(root)).json()["organization_id"]
+        self.org_ids.append(UUID(org))
+        self.assertIn("dataset:publish", (await self.client.get(root + "/permissions")).json())
+        self.assertIn(
+            "workspace:create",
+            (await self.client.get("/api/v1/organizations/" + org + "/permissions")).json(),
+        )
+        preferences = "/api/v1/users/me/preferences"
+        self.assertEqual((await self.client.get(preferences)).json()["mode"], "business")
+        self.assertEqual(
+            (await self.client.put(preferences, json={"theme": "dark", "mode": "business"})).json()[
+                "theme"
+            ],
+            "dark",
+        )
+        ds = (
+            await self.client.post(
+                root + "/datasets/uploads",
+                data={"name": "Stock"},
+                files={"file": ("stock.csv", b"x\n1\n1\n")},
+            )
+        ).json()["dataset_id"]
+        base = root + "/datasets/" + ds
+        preview = await self.client.post(
+            base + "/transformations/preview",
+            json={"name": "Copy", "steps": [{"op": "deduplicate"}]},
+        )
+        self.assertEqual(preview.json()["total"], 1)
+        self.assertEqual((await self.client.get(root + "/overview")).json()["datasets"], 1)
+        self.assertEqual(
+            (await self.client.get(base + "/statistics")).json(), {"records": 2, "columns": 1}
+        )
+        row = (await self.client.get(base + "/records")).json()[0]
+        url = base + "/records/" + row["id"]
+        update = {"data": {"x": 2}, "expected": row["data"]}
+        self.assertEqual((await self.client.patch(url, json=update)).status_code, 200)
+        self.assertEqual((await self.client.patch(url, json=update)).status_code, 409)
+        self.assertEqual((await self.client.get(root + "/search?q=Stock")).json()[0]["id"], ds)
+        stranger = await self.device()
+        await self.register("other")
+        stranger.headers.update(await self.login(stranger, "other"))
+        for route in [
+            root + "/overview",
+            root + "/permissions",
+            root + "/search?q=Stock",
+            base + "/statistics",
+        ]:
+            self.assertEqual((await stranger.get(route)).status_code, 403)
+
+    async def test_studio_library_bulk_restore_and_worksheet_preview(self):
+        from io import BytesIO
+
+        from openpyxl import Workbook
+
+        await self.register()
+        self.client.headers.update(await self.login(self.client))
+        wid = (
+            await self.client.post("/api/v1/users/me/onboarding", json={"mode": "personal"})
+        ).json()["workspace_id"]
+        root = "/api/v1/workspaces/" + wid
+        self.org_ids.append(UUID((await self.client.get(root)).json()["organization_id"]))
+        book = Workbook()
+        book.active.append(["ignored"])
+        sheet = book.create_sheet("Stock")
+        for values in [["product", "quantity"], ["A", 1], ["B", 2]]:
+            sheet.append(values)
+        output = BytesIO()
+        book.save(output)
+        file = {"file": ("stock.xlsx", output.getvalue())}
+        preview = await self.client.post(
+            root + "/datasets/upload-preview", data={"sheet": "Stock"}, files=file
+        )
+        self.assertEqual(preview.json()["sheets"], ["Sheet", "Stock"])
+        self.assertEqual(preview.json()["total"], 2)
+        ds = (
+            await self.client.post(
+                root + "/datasets/uploads", data={"name": "Stock", "sheet": "Stock"}, files=file
+            )
+        ).json()["dataset_id"]
+        base = root + "/datasets/" + ds
+        for suffix in ["visit", "favorite"]:
+            self.assertEqual((await self.client.put(base + "/" + suffix)).status_code, 204)
+        self.assertEqual((await self.client.get(root + "/library/favorites")).json()[0]["id"], ds)
+        self.assertEqual(
+            (await self.client.put(base + "/tags", json={"name": "inventory"})).status_code, 204
+        )
+        self.assertEqual((await self.client.get(base + "/tags")).json(), ["inventory"])
+        view = await self.client.post(base + "/views", json={"name": "Products", "sort": "product"})
+        self.assertEqual(view.status_code, 201, view.text)
+        self.assertEqual((await self.client.get(base + "/views")).json()[0]["name"], "Products")
+        rows = (await self.client.get(base + "/records")).json()
+        changes = [{"id": r["id"], "expected": r["data"]} for r in rows]
+        batch = base + "/record-batch"
+        stale = [changes[0], {**changes[1], "expected": {}}]
+        self.assertEqual(
+            (
+                await self.client.post(batch, json={"action": "delete", "records": stale})
+            ).status_code,
+            409,
+        )
+        self.assertEqual(len((await self.client.get(base + "/records")).json()), 2)
+        self.assertEqual(
+            (
+                await self.client.post(batch, json={"action": "delete", "records": changes})
+            ).status_code,
+            204,
+        )
+        trash = (await self.client.get(base + "/record-trash")).json()
+        self.assertEqual(len(trash), 2)
+        recovered = await self.client.post(base + "/record-trash/" + trash[0]["id"] + "/restore")
+        self.assertEqual(recovered.json()["data"], trash[0]["data"])
+        self.assertEqual(
+            (await self.client.get(base + "/draft/export?format=json")).json(), [trash[0]["data"]]
+        )
+        self.assertEqual(
+            (await self.client.post(base + "/duplicate", json={"name": "Copy"})).status_code, 201
+        )
+        self.assertEqual(
+            (await self.client.put("/api/v1/users/me/muted-alerts", json=["job"])).status_code, 204
+        )
+        self.assertEqual((await self.client.get("/api/v1/users/me/muted-alerts")).json(), ["job"])

@@ -12,7 +12,7 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 10000
 
 
-def parse(content, format):
+def parse(content, format, sheet=None):
     if len(content) > MAX_BYTES:
         raise HTTPException(413, "Maximum source size is 5 MiB")
     parser = {"csv": parse_csv, "xlsx": excel, "json": parse_json}.get(format)
@@ -21,7 +21,7 @@ def parse(content, format):
     try:
         rows = []
         cells = 0
-        for row in parser(content):
+        for row in excel(content, sheet) if format == "xlsx" else parser(content):
             if not isinstance(row, dict):
                 raise ValueError("Expected record objects")
             cells += len(row)
@@ -45,10 +45,11 @@ async def ingest(
     format,
     source,
     *,
+    sheet=None,
     commit=True,
     checkpoint=None,
 ):
-    rows, types = await run_in_threadpool(parse, content, format)
+    rows, types = await run_in_threadpool(parse, content, format, sheet)
     if checkpoint:
         await checkpoint(65, "Source parsed and schema detected")
     dataset = await datasets.create(db, workspace_id, name)

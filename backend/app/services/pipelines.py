@@ -40,7 +40,15 @@ async def definition(db, item):
     return Definition(
         name=item.name,
         max_attempts=item.max_attempts,
-        steps=[{"key": n.key, "requires": deps[n.key], "operation": n.operation} for n in nodes],
+        steps=[
+            {
+                "key": n.key,
+                "requires": deps[n.key],
+                "operation": n.operation,
+                "position": n.position,
+            }
+            for n in nodes
+        ],
     )
 
 
@@ -66,7 +74,12 @@ async def save(db, wid, actor, data, item=None):
                 if operation.op in ("merge", "join"):
                     await datasets.get(db, wid, operation.other_dataset_id)
         db.add(
-            PipelineStep(pipeline_id=item.id, key=step.key, operation=op.model_dump(mode="json"))
+            PipelineStep(
+                pipeline_id=item.id,
+                key=step.key,
+                position=step.position.model_dump() if step.position else None,
+                operation=op.model_dump(mode="json"),
+            )
         )
     await db.flush()
     for step in data.steps:

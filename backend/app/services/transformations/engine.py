@@ -27,7 +27,7 @@ async def read_table(db, dataset_id):
     return schema, records
 
 
-async def transform(db, workspace_id, dataset_id, request, *, commit=True, checkpoint=None):
+async def evaluate(db, workspace_id, dataset_id, request, *, checkpoint=None):
     # Draft writers lock their parent dataset. Lock all input datasets in UUID order.
     sources = {dataset_id} | {
         s.other_dataset_id for s in request.steps if s.op in ("join", "merge")
@@ -68,6 +68,11 @@ async def transform(db, workspace_id, dataset_id, request, *, commit=True, check
             await checkpoint(
                 35 + int(50 * i / len(request.steps)), f"Completed transformation step {i}"
             )
+    return schema, rows
+
+
+async def transform(db, workspace_id, dataset_id, request, *, commit=True, checkpoint=None):
+    schema, rows = await evaluate(db, workspace_id, dataset_id, request, checkpoint=checkpoint)
     output = await datasets.create(db, workspace_id, request.name)
     db.add_all(DatasetColumn(dataset_id=output.id, name=k, kind=v) for k, v in schema.items())
     db.add_all(DraftRecord(dataset_id=output.id, data=row) for row in rows)

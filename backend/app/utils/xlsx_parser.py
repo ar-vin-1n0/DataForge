@@ -10,14 +10,26 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 10000
 
 
-def excel(content):
+def open_workbook(content):
     stream = io.BytesIO(content)
     with zipfile.ZipFile(stream) as archive:
         if sum(f.file_size for f in archive.infolist()) > 20 * 1024 * 1024:
             raise ValueError("Workbook exceeds expanded size limit")
-    book = load_workbook(stream, read_only=True, data_only=True, keep_links=False)
+    return load_workbook(stream, read_only=True, data_only=True, keep_links=False)
+
+
+def sheet_names(content):
+    book = open_workbook(content)
     try:
-        sheet = book.worksheets[0]
+        return [sheet.title for sheet in book.worksheets]
+    finally:
+        book.close()
+
+
+def excel(content, sheet_name=None):
+    book = open_workbook(content)
+    try:
+        sheet = book[sheet_name] if sheet_name else book.worksheets[0]
         if (sheet.max_column or 0) > 256 or (sheet.max_row or 0) > MAX_ROWS + 1:
             raise ValueError("Workbook exceeds table limits")
         sheet.reset_dimensions()
