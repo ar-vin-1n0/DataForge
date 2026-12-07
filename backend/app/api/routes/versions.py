@@ -14,7 +14,14 @@ from app.schemas.version import (
     VersionResponse,
     VersionSummary,
 )
-from app.services import datasets, diff, lineage, quality_reports, restore, versions
+from app.services import (
+    datasets,
+    diff,
+    lineage,
+    publication,
+    restore,
+    versions,
+)
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/datasets/{dataset_id}", tags=["version control"]
@@ -29,7 +36,7 @@ async def publish(
     current=Depends(workspace_access(Permission.DATASET_PUBLISH, lock_for_write=True)),
 ):
     await datasets.get(db, workspace_id, dataset_id, write=True)
-    return await quality_reports.publish(db, dataset_id, current.user.id)
+    return await publication.publish(db, dataset_id, current.user.id)
 
 
 @router.get("/versions", response_model=list[VersionSummary])

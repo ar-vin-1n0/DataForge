@@ -1,10 +1,8 @@
 from collections import Counter
 
 from fastapi import HTTPException
-from sqlalchemy import func
 from sqlmodel import select
 
-from app.models.snapshot import DatasetSnapshot
 from app.models.validation_error import QualityReport, ValidationError
 from app.models.validation_rule import ValidationRule
 from app.services.transformations.engine import read_table
@@ -43,20 +41,3 @@ async def get_report(db, dataset_id, report_id):
     if report is None:
         raise HTTPException(404, "Report not found")
     return report
-
-
-async def publish(db, dataset_id, user_id):
-    schema, records = await read_table(db, dataset_id)
-    previous = await db.scalar(
-        select(func.max(DatasetSnapshot.version)).where(DatasetSnapshot.dataset_id == dataset_id)
-    )
-    snapshot = DatasetSnapshot(
-        dataset_id=dataset_id,
-        version=(previous or 0) + 1,
-        created_by=user_id,
-        columns=schema,
-        records=[{"id": str(r.id), "data": r.data} for r in records],
-    )
-    db.add(snapshot)
-    await db.commit()
-    return snapshot

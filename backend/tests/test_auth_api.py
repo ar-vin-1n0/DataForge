@@ -950,3 +950,163 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             status = (await self.client.get(root + "/" + queued.json()["id"])).json()
             self.assertEqual(status["status"], "succeeded")
             self.assertEqual((await self.client.delete(base + "/" + cid)).status_code, 204)
+
+    async def test_review_to_external_integration(self):
+        import csv
+        import hmac
+        import io
+        import json
+        from datetime import UTC, datetime
+
+        from app.models import WebhookDelivery
+        from app.services import webhooks
+        from app.services.memberships import grant_workspace_membership
+        from openpyxl import load_workbook
+        from pydantic import SecretStr
+
+        admin = await self.register()
+        editor = await self.register("editor")
+        admin_headers = await self.login(self.client)
+        editor_headers = await self.login(await self.device(), "editor")
+        async with self.sessions.begin() as db:
+            org = await create_organization(db, admin, "Publication", self.key)
+            self.org_ids.append(org.id)
+            ws = await create_workspace(db, admin, org.id, "Review", "review")
+            await grant_organization_membership(db, admin, org.id, editor, OrganizationRole.MEMBER)
+            await grant_workspace_membership(db, admin, ws.id, editor, WorkspaceRole.EDITOR)
+        root = f"/api/v1/workspaces/{ws.id}/datasets"
+        uploaded = await self.client.post(
+            root + "/uploads",
+            headers=admin_headers,
+            data={"name": "Public"},
+            files={"file": ("input.csv", b"value\n=example\n")},
+        )
+        did = uploaded.json()["dataset_id"]
+        ds = root + "/" + did
+        external = "/api/v1/published/datasets/" + did
+        configs = SecretStr(
+            json.dumps(
+                {str(ws.id): {"app": {"url": "https://example.com/event", "secret": "z" * 32}}}
+            )
+        )
+        with patch.object(settings, "webhook_destinations", configs):
+            self.assertEqual(
+                (
+                    await self.client.post(
+                        ds + "/webhooks", headers=admin_headers, json={"destination": "app"}
+                    )
+                ).status_code,
+                201,
+            )
+        submitted = await self.client.post(ds + "/reviews", headers=editor_headers)
+        self.assertEqual(submitted.status_code, 201, submitted.text)
+        rid = submitted.json()["id"]
+        self.assertEqual(
+            (await self.client.post(ds + "/versions", headers=admin_headers)).status_code, 409
+        )
+        self.assertEqual(
+            (await self.client.post(ds + "/snapshots", headers=admin_headers)).status_code, 409
+        )
+        detail = (await self.client.get(ds + "/reviews/" + rid, headers=admin_headers)).json()
+        row = detail["records"][0]
+        patch_url = ds + "/records/" + row["id"]
+        await self.client.patch(
+            patch_url, headers=editor_headers, json={"data": {"value": "=updated"}}
+        )
+        self.assertEqual(
+            (
+                await self.client.post(
+                    ds + "/reviews/" + rid + "/decision",
+                    headers=admin_headers,
+                    json={"decision": "approve"},
+                )
+            ).status_code,
+            409,
+        )
+        rid = (await self.client.post(ds + "/reviews", headers=editor_headers)).json()["id"]
+        approved = await self.client.post(
+            ds + "/reviews/" + rid + "/decision",
+            headers=admin_headers,
+            json={"decision": "approve"},
+        )
+        self.assertEqual(approved.json()["version"], 1)
+        await self.client.patch(
+            patch_url, headers=editor_headers, json={"data": {"value": "unpublished"}}
+        )
+        issued = await self.client.post(
+            ds + "/api-keys",
+            headers=admin_headers,
+            json={"name": "Client", "scopes": ["records:read", "exports:read"]},
+        )
+        self.assertEqual(issued.status_code, 201, issued.text)
+        key = {"X-API-Key": issued.json()["key"]}
+        self.assertNotIn(
+            key["X-API-Key"], (await self.client.get(ds + "/api-keys", headers=admin_headers)).text
+        )
+        uri = external + "/records"
+        self.assertEqual((await self.client.get(uri)).status_code, 401)
+        self.assertEqual(
+            (await self.client.get(uri.replace(did, str(uuid4())), headers=key)).status_code, 401
+        )
+        for _ in range(2):
+            response = await self.client.get(uri, headers=key)
+            self.assertEqual(response.json()["records"][0]["data"]["value"], "=updated")
+        array = await self.client.get(external + "/export?format=json", headers=key)
+        self.assertEqual(array.json(), [{"value": "=updated"}])
+        csv_data = await self.client.get(external + "/export?format=csv", headers=key)
+        self.assertEqual(
+            list(csv.reader(io.StringIO(csv_data.content.decode("utf-8-sig"))))[1], ["'=updated"]
+        )
+        excel = await self.client.get(ds + "/versions/1/export?format=xlsx", headers=admin_headers)
+        workbook = load_workbook(io.BytesIO(excel.content))
+        self.assertEqual(
+            (workbook.active["A2"].data_type, workbook.active["A2"].value), ("s", "=updated")
+        )
+        workbook.close()
+        readonly = await self.client.post(
+            ds + "/api-keys",
+            headers=admin_headers,
+            json={"name": "Reader", "scopes": ["records:read"]},
+        )
+        self.assertEqual(
+            (
+                await self.client.get(
+                    external + "/export?format=json", headers={"X-API-Key": readonly.json()["key"]}
+                )
+            ).status_code,
+            403,
+        )
+        await self.client.delete(ds + "/api-keys/" + issued.json()["id"], headers=admin_headers)
+        self.assertEqual((await self.client.get(uri, headers=key)).status_code, 401)
+        with (
+            patch.object(settings, "webhook_destinations", configs),
+            patch("app.services.webhooks.HTTPSConnection") as transport,
+        ):
+            connection = transport.return_value
+            connection.getresponse.return_value.status = 503
+            async with self.sessions.begin() as db:
+                self.assertTrue(await webhooks.deliver_one(db))
+            log = (await self.client.get(ds + "/webhook-deliveries", headers=admin_headers)).json()[
+                0
+            ]
+            self.assertEqual(
+                (log["attempts"], log["status"], log["http_status"]), (1, "pending", 503)
+            )
+            async with self.sessions.begin() as db:
+                delivery = await db.get(WebhookDelivery, UUID(log["id"]))
+                delivery.next_attempt = datetime.now(UTC)
+            connection.getresponse.return_value.status = 204
+            async with self.sessions.begin() as db:
+                self.assertTrue(await webhooks.deliver_one(db))
+            sent = connection.request.call_args.kwargs
+            headers = sent["headers"]
+            self.assertEqual(headers["Idempotency-Key"], log["event_id"])
+            expected = hmac.new(
+                b"z" * 32, headers["X-DataForge-Timestamp"].encode() + b"." + sent["body"], "sha256"
+            ).hexdigest()
+            self.assertEqual(headers["X-DataForge-Signature"], "sha256=" + expected)
+            self.assertEqual(json.loads(sent["body"])["version"], 1)
+            log = (await self.client.get(ds + "/webhook-deliveries", headers=admin_headers)).json()[
+                0
+            ]
+            self.assertEqual((log["attempts"], log["status"]), (2, "delivered"))

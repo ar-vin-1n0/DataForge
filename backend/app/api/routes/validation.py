@@ -17,7 +17,7 @@ from app.schemas.validation import (
     SnapshotResponse,
     SnapshotSummary,
 )
-from app.services import datasets, quality_reports
+from app.services import datasets, publication, quality_reports
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/datasets/{dataset_id}", tags=["data quality and publishing"]
@@ -158,7 +158,7 @@ async def publish(
     current=Depends(workspace_access(Permission.DATASET_PUBLISH, lock_for_write=True)),
 ):
     await datasets.get(db, workspace_id, dataset_id, write=True)
-    return await quality_reports.publish(db, dataset_id, current.user.id)
+    return await publication.publish(db, dataset_id, current.user.id)
 
 
 @router.get("/snapshots", response_model=list[SnapshotSummary], status_code=200)
