@@ -2,17 +2,21 @@ from fastapi import APIRouter
 
 from app.api.routes import (
     api_keys,
+    audit,
     auth,
     connectors,
     datasets,
     exports,
     invitations,
     jobs,
+    notifications,
     oauth,
     organizations,
+    pipelines,
     publication,
     published_records,
     records,
+    statistics,
     system,
     transformations,
     uploads,
@@ -31,6 +35,10 @@ api_v1.include_router(connectors.router)
 api_v1.include_router(jobs.router)
 api_v1.include_router(versions.router)
 api_v1.include_router(validation.router)
+api_v1.include_router(pipelines.router)
+api_v1.include_router(audit.router)
+api_v1.include_router(statistics.router)
+api_v1.include_router(notifications.router)
 api_v1.include_router(transformations.router)
 api_v1.include_router(uploads.router)
 api_v1.include_router(datasets.router)

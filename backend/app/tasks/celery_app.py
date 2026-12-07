@@ -10,6 +10,7 @@ celery = Celery(
     broker=settings.celery_broker_url,
     include=[
         "app.tasks.imports",
+        "app.tasks.pipelines",
         "app.tasks.validation",
         "app.tasks.transformations",
         "app.services.job_recovery",
@@ -26,6 +27,7 @@ celery.conf.update(
     task_time_limit=600,
     broker_transport_options={"visibility_timeout": 900},
     beat_schedule={
+        "due-pipelines": {"task": "dataforge.schedule", "schedule": 30.0},
         "webhook-deliveries": {"task": "dataforge.webhooks", "schedule": 15.0},
         "recover-unfinished": {"task": "dataforge.recover", "schedule": 60.0},
     },

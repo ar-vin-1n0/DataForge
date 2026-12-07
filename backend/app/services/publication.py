@@ -2,7 +2,15 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlmodel import select
 
-from app.models import Approval, DatasetSnapshot, OutboxEvent, Webhook, WebhookDelivery
+from app.models import (
+    Approval,
+    Dataset,
+    DatasetSnapshot,
+    OutboxEvent,
+    Webhook,
+    WebhookDelivery,
+)
+from app.services import analytics, audit
 from app.services.transformations.cleaning import identity
 from app.services.transformations.engine import read_table
 
@@ -40,6 +48,9 @@ async def capture(db, dataset_id, actor, schema, records):
         select(Webhook.id).where(Webhook.dataset_id == dataset_id, Webhook.enabled)
     )
     db.add_all(WebhookDelivery(webhook_id=hook, event_id=event.id) for hook in hooks)
+    workspace_id = await db.scalar(select(Dataset.workspace_id).where(Dataset.id == dataset_id))
+    audit.record(db, workspace_id, actor, "dataset.published", snapshot.id)
+    await analytics.increment(db, workspace_id, "versions.published")
     return snapshot
 
 
@@ -51,7 +62,7 @@ async def publish(db, dataset_id, user_id):
     return snapshot
 
 
-async def submit(db, dataset_id, actor):
+async def submit(db, dataset_id, actor, *, commit=True):
     pending = await db.scalar(
         select(Approval).where(Approval.dataset_id == dataset_id, Approval.status == "pending")
     )
@@ -60,7 +71,10 @@ async def submit(db, dataset_id, actor):
     schema, rows = await draft(db, dataset_id)
     review = Approval(dataset_id=dataset_id, requested_by=actor, columns=schema, records=rows)
     db.add(review)
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return review
 
 

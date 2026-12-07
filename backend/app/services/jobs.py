@@ -9,16 +9,20 @@ from starlette.concurrency import run_in_threadpool
 from app.core.permissions import Permission, has_workspace_permission
 from app.database.connection import AsyncSessionLocal
 from app.models import Job, JobLog
+from app.services import audit, pipeline_engine
+from app.services.notifications import alerts
 from app.tasks import imports, transformations, validation
 from app.tasks.celery_app import celery
 
 TASK = {
+    "pipeline": "pipeline",
     "file": "import",
     "connector": "import",
     "validation": "validation",
     "transform": "transform",
 }
 HANDLERS = {
+    "pipeline": pipeline_engine.perform,
     "file": imports.perform,
     "connector": imports.perform,
     "validation": validation.perform,
@@ -26,6 +30,10 @@ HANDLERS = {
 }
 ACTIVE = ("queued", "running")
 MAX_ATTEMPTS = 3
+
+
+def max_attempts(job):
+    return job.payload["definition"]["max_attempts"] if job.kind == "pipeline" else MAX_ATTEMPTS
 
 
 def log(db, job, message):
@@ -61,7 +69,7 @@ async def enqueue(db, wid, actor, kind, payload, content=None):
     return job
 
 
-async def cancel(db, wid, jid):
+async def cancel(db, wid, jid, actor_id=None):
     job = await get(db, wid, jid, True)
     if job.status == "cancelled":
         return job
@@ -69,6 +77,7 @@ async def cancel(db, wid, jid):
         raise HTTPException(409, "Job already finished")
     job.status = "cancelled"
     job.content = None
+    audit.record(db, wid, actor_id, "job.cancelled", job.id)
     log(db, job, "Cancelled")
     await db.commit()
     return job
@@ -86,9 +95,10 @@ async def claim(jid):
         job = await db.get(Job, jid, with_for_update=True)
         if job is None or job.status not in ACTIVE:
             return False
-        if job.attempt >= MAX_ATTEMPTS:
+        if job.attempt >= max_attempts(job):
             job.status = "failed"
             job.content = None
+            await alerts.terminal(db, job)
             log(db, job, "Recovery attempts exhausted")
             return False
         job.attempt += 1
@@ -113,6 +123,8 @@ async def execute_job(raw_id):
                 if job.kind in ("file", "connector")
                 else Permission.DATASET_UPDATE
             )
+            if job.kind == "pipeline":
+                perm = Permission.PIPELINE_EXECUTE
             if not await has_workspace_permission(
                 db, job.created_by, job.workspace_id, perm, lock_for_write=True
             ):
@@ -137,6 +149,7 @@ async def execute_job(raw_id):
             job.result_id = result.id
             job.progress = 100
             job.content = None
+            await alerts.terminal(db, job)
             log(db, job, "Completed")
             await db.commit()
         except Exception as exc:
@@ -147,9 +160,12 @@ async def execute_job(raw_id):
                 if status is None or status.status != "running" or status.attempt != attempt:
                     return
                 permanent = isinstance(exc, HTTPException) and exc.status_code < 500
-                status.status = "failed" if permanent or attempt >= MAX_ATTEMPTS else "queued"
+                status.status = (
+                    "failed" if permanent or attempt >= max_attempts(status) else "queued"
+                )
                 if status.status == "failed":
                     status.content = None
+                    await alerts.terminal(status_db, status)
                 log(
                     status_db,
                     status,
