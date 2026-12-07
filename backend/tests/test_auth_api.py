@@ -648,3 +648,123 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res.status_code, 404)
         self.assertEqual((await self.client.delete(path)).status_code, 204)
         self.assertEqual((await self.client.get(root + suffix)).status_code, 404)
+
+    async def test_quality_transform_publish_workflow(self):
+        uid = await self.register()
+        self.client.headers.update(await self.login(self.client))
+        async with self.sessions.begin() as db:
+            org = await create_organization(db, uid, "Quality", self.key)
+            self.org_ids.append(org.id)
+            ws = await create_workspace(db, uid, org.id, "Workspace", "main")
+            other = await create_workspace(db, uid, org.id, "Other", "other")
+        root = f"/api/v1/workspaces/{ws.id}/datasets"
+        upload = await self.client.post(
+            root + "/uploads",
+            data={"name": "Input"},
+            files={
+                "file": ("input.csv", b"group,qty,price,note\nA,2,3,x\nA,2,3,x\nA,,3,y\nB,5,1,z\n")
+            },
+        )
+        self.assertEqual(upload.status_code, 201, upload.text)
+        source = root + "/" + upload.json()["dataset_id"]
+        rule = await self.client.post(
+            source + "/validation/rules", json={"kind": "min", "column": "qty", "value": 3}
+        )
+        self.assertEqual(rule.status_code, 201, rule.text)
+        report = await self.client.post(source + "/validation/reports")
+        self.assertEqual(report.status_code, 201, report.text)
+        self.assertEqual(report.json()["counts"], {"duplicate": 2, "missing": 1, "min": 2})
+        path = source + "/validation/reports/" + report.json()["id"] + "/invalid-records"
+        self.assertEqual(len((await self.client.get(path)).json()), 3)
+        self.assertEqual(
+            (await self.client.get(path.replace(str(ws.id), str(other.id)))).status_code, 404
+        )
+        steps = [
+            {"op": "filter", "column": "group", "equals": "A"},
+            {"op": "fill", "column": "qty", "value": 1},
+            {"op": "deduplicate"},
+            {"op": "convert", "column": "qty", "kind": "number"},
+            {"op": "rename", "column": "price", "new_name": "unit"},
+            {"op": "remove", "column": "note"},
+            {
+                "op": "calculate",
+                "left": "qty",
+                "right": "unit",
+                "operator": "multiply",
+                "output": "cost",
+            },
+            {
+                "op": "aggregate",
+                "group_by": "group",
+                "column": "cost",
+                "function": "sum",
+                "output": "total",
+            },
+        ]
+        job = await self.client.post(
+            source + "/transformations", json={"name": "Summary", "steps": steps}
+        )
+        self.assertEqual(job.status_code, 201, job.text)
+        out = root + "/" + job.json()["output_dataset_id"]
+        records = (await self.client.get(out + "/preview")).json()
+        self.assertEqual([r["data"] for r in records], [{"group": "A", "total": 9}])
+        for op, expected in [
+            ({"op": "merge", "other_dataset_id": job.json()["output_dataset_id"]}, 2),
+            (
+                {
+                    "op": "join",
+                    "other_dataset_id": upload.json()["dataset_id"],
+                    "left_key": "group",
+                    "right_key": "group",
+                },
+                3,
+            ),
+        ]:
+            derived = await self.client.post(
+                out + "/transformations", json={"name": "Combined", "steps": [op]}
+            )
+            self.assertEqual(derived.status_code, 201, derived.text)
+            self.assertEqual(
+                len(
+                    (
+                        await self.client.get(
+                            root + "/" + derived.json()["output_dataset_id"] + "/preview"
+                        )
+                    ).json()
+                ),
+                expected,
+            )
+        failed = await self.client.post(
+            source + "/transformations",
+            json={
+                "name": "Bad",
+                "steps": [steps[0], {"op": "convert", "column": "group", "kind": "integer"}],
+            },
+        )
+        self.assertEqual(failed.status_code, 422)
+        self.assertEqual(len((await self.client.get(source + "/transformations")).json()), 1)
+        self.assertEqual(len((await self.client.get(source + "/preview")).json()), 4)
+        published = await asyncio.gather(*(self.client.post(out + "/snapshots") for _ in range(2)))
+        self.assertEqual(sorted(r.json()["version"] for r in published), [1, 2])
+        edited = await self.client.patch(
+            out + "/records/" + records[0]["id"], json={"data": {"total": 12}}
+        )
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertEqual(
+            (await self.client.get(out + "/snapshots/1")).json()["records"][0]["data"]["total"], 9
+        )
+        other_dataset = await self.client.post(
+            root.replace(str(ws.id), str(other.id)), json={"name": "Private"}
+        )
+        denied = await self.client.post(
+            out + "/transformations",
+            json={
+                "name": "Forbidden",
+                "steps": [{"op": "merge", "other_dataset_id": other_dataset.json()["id"]}],
+            },
+        )
+        self.assertEqual(denied.status_code, 404)
+        archived = await self.client.post(f"/api/v1/workspaces/{ws.id}/archive")
+        self.assertEqual(archived.status_code, 204)
+        self.assertEqual((await self.client.post(out + "/snapshots")).status_code, 403)
+        self.assertEqual((await self.client.get(out + "/snapshots/1")).status_code, 200)

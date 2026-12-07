@@ -8,12 +8,16 @@ from app.api.routes import (
     organizations,
     records,
     system,
+    transformations,
     uploads,
     users,
+    validation,
     workspaces,
 )
 
 api_v1 = APIRouter(prefix="/api/v1")
+api_v1.include_router(validation.router)
+api_v1.include_router(transformations.router)
 api_v1.include_router(uploads.router)
 api_v1.include_router(datasets.router)
 api_v1.include_router(records.router)

@@ -1,8 +1,8 @@
 from fastapi import HTTPException
-from sqlalchemy import String, cast, func, update
+from sqlalchemy import String, cast, delete, func, update
 from sqlmodel import select
 
-from app.models import Dataset, DatasetColumn, DraftRecord
+from app.models import Dataset, DatasetColumn, DraftRecord, ValidationRule
 from app.services.schema_detection import check
 
 
@@ -51,6 +51,12 @@ async def remove_column(db, dataset_id, column_id):
         .where(DraftRecord.dataset_id == dataset_id)
         .values(data=DraftRecord.data.op("-")(column.name))
     )
+    await db.execute(
+        delete(ValidationRule).where(
+            ValidationRule.dataset_id == dataset_id,
+            ValidationRule.definition["column"].astext == column.name,
+        )
+    )
     await db.delete(column)
 
 
@@ -66,6 +72,14 @@ async def update_column(db, dataset_id, column_id, definition):
         finally:
             await values.close()
     if definition.name != key:
+        rules = await db.scalars(
+            select(ValidationRule).where(
+                ValidationRule.dataset_id == dataset_id,
+                ValidationRule.definition["column"].astext == key,
+            )
+        )
+        for rule in rules:
+            rule.definition = {**rule.definition, "column": definition.name}
         renamed = (DraftRecord.data.op("-")(key)).op("||")(
             func.jsonb_build_object(cast(definition.name, String), DraftRecord.data[key])
         )
