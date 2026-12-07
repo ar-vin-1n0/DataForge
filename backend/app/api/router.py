@@ -9,6 +9,7 @@ from app.api.routes import (
     exports,
     invitations,
     jobs,
+    library,
     notifications,
     oauth,
     organizations,
@@ -17,6 +18,7 @@ from app.api.routes import (
     published_records,
     records,
     statistics,
+    studio,
     system,
     transformations,
     uploads,
@@ -38,6 +40,8 @@ api_v1.include_router(validation.router)
 api_v1.include_router(pipelines.router)
 api_v1.include_router(audit.router)
 api_v1.include_router(statistics.router)
+api_v1.include_router(studio.router)
+api_v1.include_router(library.router)
 api_v1.include_router(notifications.router)
 api_v1.include_router(transformations.router)
 api_v1.include_router(uploads.router)

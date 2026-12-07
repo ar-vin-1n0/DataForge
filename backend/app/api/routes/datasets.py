@@ -1,6 +1,7 @@
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import select
 
 from app.api.dependencies import DB, Page, workspace_access
@@ -10,6 +11,7 @@ from app.schemas.dataset import (
     ColumnCreate,
     ColumnResponse,
     DatasetCreate,
+    DatasetRename,
     DatasetResponse,
 )
 from app.services import datasets
@@ -34,13 +36,16 @@ async def list_datasets(
     workspace_id: UUID,
     db: DB,
     page: Page,
+    order: Literal["oldest", "recent"] = "oldest",
     current=Depends(workspace_access(Permission.DATASET_READ, lock_for_write=True)),
 ):
     return (
         await db.scalars(
             select(Dataset)
             .where(Dataset.workspace_id == workspace_id)
-            .order_by(Dataset.created_at, Dataset.id)
+            .order_by(
+                Dataset.created_at.desc() if order == "recent" else Dataset.created_at, Dataset.id
+            )
             .limit(page.limit)
             .offset(page.offset)
         )
@@ -55,6 +60,22 @@ async def get(
     current=Depends(workspace_access(Permission.DATASET_READ, lock_for_write=True)),
 ):
     return await datasets.get(db, workspace_id, dataset_id)
+
+
+@router.patch("/{dataset_id}", response_model=DatasetResponse)
+async def rename(
+    workspace_id: UUID,
+    dataset_id: UUID,
+    data: DatasetRename,
+    db: DB,
+    current=Depends(workspace_access(Permission.DATASET_UPDATE, lock_for_write=True)),
+):
+    item = await datasets.get(db, workspace_id, dataset_id, True)
+    if item.name != data.expected_name:
+        raise HTTPException(409, "The dataset name changed. Reload before renaming.")
+    item.name = data.name
+    await db.commit()
+    return item
 
 
 @router.delete("/{dataset_id}", status_code=204)

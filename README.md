@@ -2,7 +2,7 @@
 
 DataForge is a data integration and versioning project. The FastAPI backend uses PostgreSQL 16 and Alembic. Week 2 adds global accounts, organizations, workspaces, scoped memberships, invitations, and refresh-token families.
 
-## Start the backend
+## Start DataForge Studio and the backend
 
 Install Docker with the Compose v2 plugin. Run these commands from the repository root on the first startup.
 
@@ -10,12 +10,16 @@ Install Docker with the Compose v2 plugin. Run these commands from the repositor
 cp .env.example .env
 printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
 printf 'OTP_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
-docker compose up --build -d --wait
-docker compose exec api alembic upgrade head
+docker compose build
+docker compose up -d --wait db redis mailpit
+docker compose run --rm api alembic upgrade head
+docker compose up -d --wait
 docker compose exec api alembic current
 ```
 
-Expect `0010_automation (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
+Open the React studio at [localhost:3000](http://localhost:3000). Register, then get the verification and sign-in codes from the [local Mailpit inbox](http://localhost:8025). The studio includes personal and business onboarding, a spreadsheet editor, quality and transformation tools, publishing, pipeline automation and workspace monitoring.
+
+Expect `0012_library (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
 Compose uses a named volume for PostgreSQL. For an existing installation, keep its JWT secret and add an independently generated `OTP_SECRET` to `.env` before recreating the API container. Existing unverified users can request a verification code with their registered email. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
@@ -37,7 +41,7 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0010_automation`.
+With the sample settings the row contains `dataforge` and `0012_library`.
 
 ## Authentication API
 
@@ -309,3 +313,12 @@ For Monday at 09:00 UTC, PUT `{"weekday":0,"hour":9,"minute":0}` to `/pipelines/
 ### Monitor a workspace
 
 GET `/notifications?unread=true` returns the signed-in user's unread alerts. POST to `/notifications/{id}/read` to mark one as read. Workspace admins can inspect `/audit` for individual events and `/statistics` for cumulative activity, including rows imported, validation results, pipeline runs, job outcomes and published versions. Counters start when the migration is deployed.
+
+
+## Studio guides
+
+- [User workflows](docs/user-workflows.md)
+- [Frontend architecture and test commands](docs/frontend-architecture.md)
+- [API contracts](docs/api-contracts.md)
+- [Permission matrix](docs/permission-matrix.md)
+- [Design system](docs/design-system.md)

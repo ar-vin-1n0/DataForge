@@ -9,3 +9,4 @@ class PipelineStep(SQLModel, table=True):
     pipeline_id: UUID = Field(foreign_key="pipelines.id", ondelete="CASCADE", primary_key=True)
     key: str = Field(primary_key=True)
     operation: dict = Field(sa_type=JSONB)
+    position: dict | None = Field(default=None, sa_type=JSONB)

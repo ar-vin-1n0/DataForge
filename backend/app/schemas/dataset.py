@@ -15,6 +15,10 @@ class DatasetCreate(BaseModel):
     name: Name
 
 
+class DatasetRename(DatasetCreate):
+    expected_name: Name
+
+
 class DatasetResponse(DatasetCreate):
     id: UUID
     workspace_id: UUID

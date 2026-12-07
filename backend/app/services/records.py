@@ -2,7 +2,7 @@ from fastapi import HTTPException
 from sqlalchemy import String, cast
 from sqlmodel import select
 
-from app.models import DraftRecord
+from app.models import DeletedRecord, DraftRecord
 from app.services.datasets import columns
 from app.services.schema_detection import check
 
@@ -41,3 +41,20 @@ async def page(db, dataset_id, limit, offset, q=None, sort=None, descending=Fals
             stmt.order_by(DraftRecord.created_at, DraftRecord.id).limit(limit).offset(offset)
         )
     ).all()
+
+
+async def matches(db, record_id, expected):
+    return await db.scalar(select(DraftRecord.data == expected).where(DraftRecord.id == record_id))
+
+
+async def trash(db, row):
+    from sqlalchemy import func
+    from sqlalchemy.dialects.postgresql import insert
+
+    stmt = insert(DeletedRecord).values(id=row.id, dataset_id=row.dataset_id, data=row.data)
+    await db.execute(
+        stmt.on_conflict_do_update(
+            index_elements=["id"], set_={"data": stmt.excluded.data, "deleted_at": func.now()}
+        )
+    )
+    await db.delete(row)

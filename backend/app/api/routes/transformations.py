@@ -8,7 +8,7 @@ from app.core.permissions import Permission
 from app.models.transformation import Transformation
 from app.schemas.transformation import TransformRequest, TransformResponse
 from app.services import datasets
-from app.services.transformations.engine import transform
+from app.services.transformations.engine import evaluate, transform
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/datasets/{dataset_id}/transformations",
@@ -45,3 +45,15 @@ async def history(
             .offset(page.offset)
         )
     ).all()
+
+
+@router.post("/preview")
+async def preview(
+    workspace_id: UUID,
+    dataset_id: UUID,
+    request: TransformRequest,
+    db: DB,
+    current=Depends(workspace_access(Permission.DATASET_UPDATE, lock_for_write=True)),
+):
+    schema, rows = await evaluate(db, workspace_id, dataset_id, request)
+    return {"columns": schema, "total": len(rows), "records": rows[:25]}

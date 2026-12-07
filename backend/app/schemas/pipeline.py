@@ -42,7 +42,13 @@ class Review(Op):
     source: Key
 
 
+class Position(Op):
+    x: float = Field(ge=-1000000, le=1000000)
+    y: float = Field(ge=-1000000, le=1000000)
+
+
 class Node(Op):
+    position: Position | None = None
     key: Key
     requires: list[Key] = Field(default_factory=list, max_length=32)
     operation: Annotated[

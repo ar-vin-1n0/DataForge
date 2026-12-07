@@ -1,0 +1,234 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useStudio } from "../../app/context";
+import { api } from "../../api/client";
+import {
+  Panel,
+  Collection,
+  useData,
+  useAction,
+  Table,
+  ErrorText,
+  Empty,
+} from "../../components/ui";
+import ActionForm from "../../components/ActionForm";
+import Settings from "../preferences/AppearanceSettings";
+import Team from "../organizations/Team";
+import Templates from "../templates/TemplateGalleryPage";
+export default function Operations({
+  page,
+  title,
+}: {
+  page: string;
+  title: string;
+}) {
+  const { ws, root, can } = useStudio(),
+    [selected, set] = useState(""),
+    [unread, filter] = useState(false);
+  const a = useAction(),
+    stats = useData<Record<string, number>>(
+      root + "/statistics",
+      page === "monitoring" && can("workspace:update"),
+    );
+  const base = "/w/" + ws.id;
+  return (
+    <>
+      <div className="crumb">Workspace / {title}</div>
+      <h1>{title}</h1>
+      {page === "jobs" ? (
+        <>
+          <Panel title="Execution history">
+            <Collection
+              path={root + "/jobs"}
+              poll
+              fields={["kind", "status", "progress", "attempt", "created_at"]}
+              action={(r) => (
+                <div className="row">
+                  <button onClick={() => set(r.id)}>Logs</button>
+                  {r.status === "succeeded" &&
+                    r.result_id &&
+                    ["file", "connector"].includes(r.kind) && (
+                      <Link to={base + "/datasets?history=1"}>View import</Link>
+                    )}
+                  {can("job:cancel") &&
+                    ["queued", "running"].includes(r.status) && (
+                      <button
+                        onClick={() =>
+                          a.run(
+                            () =>
+                              api(root + "/jobs/" + r.id + "/cancel", "POST"),
+                            "Cancellation requested",
+                          )
+                        }
+                      >
+                        Cancel
+                      </button>
+                    )}
+                </div>
+              )}
+            />
+          </Panel>
+          {selected && (
+            <Panel title="Execution log">
+              <Collection
+                key={selected}
+                path={root + "/jobs/" + selected + "/logs"}
+                poll
+                fields={["created_at", "attempt", "message"]}
+              />
+            </Panel>
+          )}
+        </>
+      ) : page === "templates" ? (
+        <Templates />
+      ) : page === "settings" ? (
+        <Settings />
+      ) : page === "team" ? (
+        <Team />
+      ) : page === "notifications" ? (
+        <Panel title="Notifications">
+          <label>
+            <input
+              type="checkbox"
+              checked={unread}
+              onChange={(e) => filter(e.target.checked)}
+            />{" "}
+            Unread only
+          </label>
+          <Collection
+            key={String(unread)}
+            poll
+            path={root + "/notifications?unread=" + unread}
+            fields={["kind", "message", "created_at", "is_read"]}
+            action={(r) =>
+              !r.is_read && (
+                <button
+                  onClick={() =>
+                    a.run(
+                      () =>
+                        api(root + "/notifications/" + r.id + "/read", "POST"),
+                      "Marked as read",
+                    )
+                  }
+                >
+                  Mark read
+                </button>
+              )
+            }
+          />
+        </Panel>
+      ) : page === "monitoring" ? (
+        can("workspace:update") ? (
+          <>
+            <Panel title="Workspace usage">
+              <ErrorText error={stats.error} />
+              <Table
+                rows={Object.entries(stats.data || {}).map(
+                  ([metric, count]) => ({ metric, count }),
+                )}
+                fields={["metric", "count"]}
+              />
+            </Panel>
+            <Panel title="Audit history">
+              <Collection
+                path={root + "/audit"}
+                fields={["created_at", "action", "actor_id", "resource_id"]}
+              />
+            </Panel>
+          </>
+        ) : (
+          <Empty>Administrator permission required</Empty>
+        )
+      ) : page === "integrations" ? (
+        <>
+          <Panel title="Source connectors">
+            {can("workspace:update") && (
+              <ActionForm
+                label="Add connector"
+                fields={[
+                  { key: "name", label: "Connector name" },
+                  { key: "source", label: "Server-configured source name" },
+                ]}
+                submit={(v) => api(root + "/connectors", "POST", v)}
+              />
+            )}
+            <Collection
+              path={root + "/connectors"}
+              fields={["name", "source"]}
+              action={(r) => (
+                <div className="row">
+                  {can("dataset:create") && (
+                    <button
+                      onClick={() =>
+                        a.run(
+                          () =>
+                            api(root + "/jobs/connectors", "POST", {
+                              connector_id: r.id,
+                            }),
+                          "Import queued",
+                        )
+                      }
+                    >
+                      Import
+                    </button>
+                  )}
+                  {can("workspace:update") && (
+                    <button
+                      onClick={() => {
+                        if (confirm("Remove this connector?"))
+                          void a.run(
+                            () => api(root + "/connectors/" + r.id, "DELETE"),
+                            "Removed",
+                          );
+                      }}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              )}
+            />
+          </Panel>
+          <Panel title="Published dataset integrations">
+            <p>
+              Open a dataset’s Publishing tab to issue scoped keys or subscribe
+              a webhook. Download a published file from Versions.
+            </p>
+            <Link to={base + "/datasets"}>Choose a dataset →</Link>
+          </Panel>
+        </>
+      ) : (
+        <Panel title="Workspace guide">
+          {[
+            [
+              "Getting started",
+              "Import a file or choose a sample in Templates. Open its Records tab to inspect and edit the draft.",
+            ],
+            [
+              "Quality and cleaning",
+              "Run validation in Quality. Inspect the flagged records, then preview a transformation. Saving creates a separate dataset.",
+            ],
+            [
+              "Drafts and versions",
+              "A draft is editable. Publishing creates an immutable version. Restore a version to replace the current draft.",
+            ],
+            [
+              "Pipelines and jobs",
+              "A pipeline connects processing steps. A job is one execution. Open Job runs for progress and logs.",
+            ],
+            [
+              "Access and sharing",
+              "Invite teammates from Team. Access depends on the workspace role. For external applications, issue a scoped key for a published dataset.",
+            ],
+          ].map(([h, t]) => (
+            <details key={h}>
+              <summary>{h}</summary>
+              <p>{t}</p>
+            </details>
+          ))}
+        </Panel>
+      )}
+      {a.feedback}
+    </>
+  );
+}

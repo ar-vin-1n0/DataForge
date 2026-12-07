@@ -1,0 +1,374 @@
+import { randomUUID } from "node:crypto";
+import { test, expect, type APIRequestContext } from "@playwright/test";
+const inbox = process.env.MAILPIT_URL || "http://localhost:8025";
+async function otp(request: APIRequestContext, email: string, subject: string) {
+  let code = "";
+  await expect
+    .poll(
+      async () => {
+        const list = await (
+          await request.get(inbox + "/api/v1/messages?limit=100")
+        ).json();
+        const m = list.messages.find(
+          (m: any) =>
+            m.Subject === subject && m.To.some((t: any) => t.Address === email),
+        );
+        if (m) {
+          const detail = await (
+            await request.get(inbox + "/api/v1/message/" + m.ID)
+          ).json();
+          code = detail.Text.match(/ is (\d+)\./)?.[1] || "";
+        }
+        return code;
+      },
+      { timeout: 15000 },
+    )
+    .toMatch(/^\d+$/);
+  return code;
+}
+test("verified account imports, edits, cleans, publishes and schedules data", async ({
+  page,
+  request,
+}) => {
+  const name = "studio" + randomUUID().replaceAll("-", "").slice(0, 12),
+    email = name + "@example.com",
+    errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (d) => d.accept());
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Username").fill(name);
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill("Studio test password 2026");
+  await page
+    .getByRole("button", { name: "Create account", exact: true })
+    .click();
+  await page
+    .getByLabel("Verification code")
+    .fill(await otp(request, email, "DataForge code to verify your email"));
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill("Studio test password 2026");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page
+    .getByLabel("Verification code")
+    .fill(await otp(request, email, "DataForge code to sign in"));
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Workspace overview" }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Workspace overview" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Import data" }).click();
+  await page.getByLabel("Data file").setInputFiles({
+    name: "inventory.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("product,stock\nPaper,12\nPaper,12\nPens,3\n"),
+  });
+  await page.getByRole("button", { name: "Import dataset" }).click();
+  await expect(
+    page.getByRole("heading", { name: "inventory", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Edit", exact: true }).last().click();
+  await page.getByLabel("stock", { exact: true }).fill("5");
+  await page.getByRole("button", { name: "Save record" }).click();
+  await expect(
+    page.getByRole("cell", { name: "5", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  const stock = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "stock", exact: true }) });
+  await stock.getByText("Edit column", { exact: true }).click();
+  await stock.getByLabel("Column name", { exact: true }).fill("quantity");
+  await stock.getByRole("button", { name: "Save column" }).click();
+  await expect(
+    page.getByRole("cell", { name: "quantity", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Quality", exact: true }).click();
+  await page.getByRole("button", { name: "Run validation" }).click();
+  await expect(
+    page.getByRole("heading", { name: "2 invalid of 3 records" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Preview duplicate removal" }).click();
+  await page.getByRole("button", { name: "Preview changes" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Preview · 2 output records" }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Create transformed dataset" })
+    .click();
+  await page.getByRole("link", { name: "Open transformed dataset" }).click();
+  await page.getByRole("button", { name: "Versions", exact: true }).click();
+  await page.getByRole("button", { name: "Publish draft" }).click();
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "CSV", exact: true }).click();
+  expect((await pending).suggestedFilename()).toBe("version-1.csv");
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "Pipelines" })
+    .click();
+  await page.getByLabel("Pipeline name").fill("Inventory quality");
+  await page
+    .getByLabel("Source dataset")
+    .selectOption({ label: "inventory cleaned" });
+  await page.getByLabel("Workflow", { exact: true }).selectOption("validate");
+  await page.getByRole("button", { name: "Save pipeline" }).click();
+  await page.getByRole("button", { name: "Run pipeline" }).click();
+  await expect(
+    page.getByRole("cell", { name: "succeeded", exact: true }),
+  ).toBeVisible({ timeout: 30000 });
+  await page.getByRole("button", { name: "Set weekly schedule" }).click();
+  await expect(page.getByText("Monday at 09:00 UTC")).toBeVisible();
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "Job runs" })
+    .click();
+  await page.getByRole("button", { name: "Logs", exact: true }).first().click();
+  await expect(
+    page.getByRole("cell", { name: "Completed", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "Settings" })
+    .click();
+  await page.getByLabel("Theme", { exact: true }).selectOption("dark");
+  await page.getByRole("button", { name: "Save preferences" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Welcome back" }),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+test("a mobile business user recovers access, switches workspaces and imports a template", async ({
+  page,
+  request,
+}) => {
+  const username = "business" + randomUUID().replaceAll("-", "").slice(0, 12),
+    email = username + "@example.com",
+    password = "Business recovery password 42";
+  const signup = await request.post("/api/v1/auth/register", {
+    data: { username, email, password: "Initial account password 28" },
+  });
+  expect(signup.status()).toBe(201);
+  expect(
+    (
+      await request.post("/api/v1/auth/verify-email/confirm", {
+        data: {
+          challenge_id: (await signup.json()).challenge_id,
+          otp: await otp(request, email, "DataForge code to verify your email"),
+        },
+      })
+    ).status(),
+  ).toBe(200);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Forgot password?" }).click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page
+    .getByLabel("Verification code")
+    .fill(await otp(request, email, "DataForge code to reset your password"));
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Welcome back" }),
+  ).toBeVisible();
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page
+    .getByLabel("Verification code")
+    .fill(await otp(request, email, "DataForge code to sign in"));
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Business", exact: true }).click();
+  await page.getByLabel("Organization name").fill("Sample company");
+  await page.getByLabel("Workspace name").fill("Operations");
+  await page
+    .getByRole("button", { name: "Create workspace", exact: true })
+    .click();
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "Templates" })
+    .click();
+  await page.getByLabel("Category").selectOption("Finance");
+  await page.getByRole("button", { name: "Use template" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Expense ledger" }),
+  ).toBeVisible();
+  await page.getByText("Organize dataset", { exact: true }).click();
+  await page
+    .getByLabel("Dataset name", { exact: true })
+    .fill("Travel expenses");
+  await page.getByRole("button", { name: "Rename dataset" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Travel expenses" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Add to favorites" }).click();
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "Datasets" })
+    .click();
+  await page.getByRole("button", { name: "Favorites", exact: true }).click();
+  await expect(
+    page.getByRole("cell", { name: "Travel expenses" }),
+  ).toBeVisible();
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "Team" })
+    .click();
+  await page
+    .locator("summary")
+    .filter({ hasText: /^Create workspace$/ })
+    .click();
+  await page
+    .getByLabel("Workspace name", { exact: true })
+    .last()
+    .fill("Research");
+  await page.getByLabel("URL slug", { exact: true }).fill("research");
+  await page
+    .getByRole("button", { name: "Create workspace", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
+  await page.getByLabel("Active workspace").selectOption({ label: "Research" });
+  await expect(
+    page.getByRole("heading", { name: "Workspace overview" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Imported datasets will appear here."),
+  ).toBeVisible();
+  expect(
+    await page.locator("body").evaluate((e) => e.scrollWidth <= innerWidth),
+  ).toBe(true);
+});
+
+test("an invited viewer can read the shared workspace and cannot edit it", async ({
+  page,
+  request,
+}) => {
+  async function account(client: APIRequestContext) {
+    const username = "team" + randomUUID().replaceAll("-", "").slice(0, 12),
+      email = username + "@example.com",
+      password = "Team workflow password 42";
+    const signup = await client.post("/api/v1/auth/register", {
+      data: { username, email, password },
+    });
+    expect(signup.status()).toBe(201);
+    const verified = await client.post("/api/v1/auth/verify-email/confirm", {
+      data: {
+        challenge_id: (await signup.json()).challenge_id,
+        otp: await otp(request, email, "DataForge code to verify your email"),
+      },
+    });
+    expect(verified.ok()).toBe(true);
+    const attempt = await client.post("/api/v1/auth/login", {
+      data: { email, password },
+    });
+    const session = await client.post("/api/v1/auth/login/confirm", {
+      data: {
+        challenge_id: (await attempt.json()).challenge_id,
+        otp: await otp(request, email, "DataForge code to sign in"),
+      },
+    });
+    expect(session.ok()).toBe(true);
+    return {
+      email,
+      id: (await verified.json()).id,
+      headers: {
+        Authorization: "Bearer " + (await session.json()).access_token,
+      },
+    };
+  }
+  const owner = await account(request),
+    viewer = await account(page.request);
+  const initial = await request.post("/api/v1/users/me/onboarding", {
+    headers: owner.headers,
+    data: {
+      mode: "business",
+      organization: "Field team",
+      workspace: "Shared data",
+    },
+  });
+  const wid = (await initial.json()).workspace_id,
+    workspace = "/api/v1/workspaces/" + wid;
+  const org = (
+    await (await request.get(workspace, { headers: owner.headers })).json()
+  ).organization_id;
+  expect(
+    (
+      await request.post("/api/v1/organizations/" + org + "/members", {
+        headers: owner.headers,
+        data: { user_id: viewer.id, role: "member" },
+      })
+    ).status(),
+  ).toBe(201);
+  expect(
+    (
+      await request.post(workspace + "/datasets", {
+        headers: owner.headers,
+        data: { name: "Shared ledger" },
+      })
+    ).status(),
+  ).toBe(201);
+  expect(
+    (
+      await request.post("/api/v1/invitations", {
+        headers: owner.headers,
+        data: {
+          organization_id: org,
+          workspace_id: wid,
+          workspace_role: "viewer",
+          email: viewer.email,
+        },
+      })
+    ).status(),
+  ).toBe(201);
+  const mail = (
+    await (await request.get(inbox + "/api/v1/messages?limit=100")).json()
+  ).messages.find(
+    (m: any) =>
+      m.Subject === "DataForge invitation" &&
+      m.To.some((t: any) => t.Address === viewer.email),
+  );
+  const message = await (
+    await request.get(inbox + "/api/v1/message/" + mail.ID)
+  ).json();
+  const token = message.Text.trim().split(/\s+/).pop();
+  await page.goto("/");
+  await page.getByText("Join with an invitation", { exact: true }).click();
+  await page.getByLabel("Invitation token").fill(token);
+  await page.getByRole("button", { name: "Accept invitation" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Workspace overview" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("navigation").getByRole("link", { name: "Monitoring" }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "Datasets" })
+    .click();
+  await expect(page.getByRole("button", { name: "Import data" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("link", { name: "Open dataset" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Shared ledger" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add record" })).toHaveCount(0);
+  expect(
+    (
+      await request.post(workspace + "/datasets", {
+        headers: viewer.headers,
+        data: { name: "Cannot create" },
+      })
+    ).status(),
+  ).toBe(403);
+});

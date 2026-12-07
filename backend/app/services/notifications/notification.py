@@ -29,7 +29,7 @@ async def invitation(to, target, token):
     await email.send(
         to,
         "DataForge invitation",
-        f"You have been invited to a DataForge {target}. Sign in with this email and submit the following token to POST /api/v1/invitations/accept:\n\n{token}",
+        f"You have been invited to a DataForge {target}. Sign in to DataForge with this email and enter the invitation token under Team, or choose Join with an invitation during setup:\n\n{token}",
     )
 
 

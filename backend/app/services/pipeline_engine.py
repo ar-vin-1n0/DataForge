@@ -60,7 +60,7 @@ async def perform(db, job, checkpoint):
                 result["report_id"] = str(report.id)
                 if report.invalid and op.stop_on_invalid:
                     result["status"] = "blocked"
-                    notify(
+                    await notify(
                         db,
                         job.workspace_id,
                         await alerts.admins(db, job.workspace_id),

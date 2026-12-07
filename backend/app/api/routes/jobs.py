@@ -28,6 +28,7 @@ async def queue_file(
     db: DB,
     name: Annotated[Name, Form()],
     file: UploadFile,
+    sheet: Annotated[str | None, Form(max_length=31)] = None,
     current=Depends(workspace_access(Permission.DATASET_CREATE, lock_for_write=True)),
 ):
     filename = Path(file.filename or "").name
@@ -37,7 +38,12 @@ async def queue_file(
     if len(content) > imports.MAX_BYTES:
         raise HTTPException(413, "File exceeds import limit")
     return await jobs.enqueue(
-        db, workspace_id, current.user.id, "file", {"name": name, "filename": filename}, content
+        db,
+        workspace_id,
+        current.user.id,
+        "file",
+        {"name": name, "filename": filename, "sheet": sheet},
+        content,
     )
 
 
