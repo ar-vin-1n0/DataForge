@@ -13,6 +13,7 @@ celery = Celery(
         "app.tasks.validation",
         "app.tasks.transformations",
         "app.services.job_recovery",
+        "app.services.webhooks",
     ],
 )
 celery.conf.update(
@@ -24,7 +25,10 @@ celery.conf.update(
     worker_prefetch_multiplier=1,
     task_time_limit=600,
     broker_transport_options={"visibility_timeout": 900},
-    beat_schedule={"recover-unfinished": {"task": "dataforge.recover", "schedule": 60.0}},
+    beat_schedule={
+        "webhook-deliveries": {"task": "dataforge.webhooks", "schedule": 15.0},
+        "recover-unfinished": {"task": "dataforge.recover", "schedule": 60.0},
+    },
 )
 
 

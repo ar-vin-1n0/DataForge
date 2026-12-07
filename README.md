@@ -15,7 +15,7 @@ docker compose exec api alembic upgrade head
 docker compose exec api alembic current
 ```
 
-Expect `0008_processing (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
+Expect `0009_publication (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
 Compose uses a named volume for PostgreSQL. For an existing installation, keep its JWT secret and add an independently generated `OTP_SECRET` to `.env` before recreating the API container. Existing unverified users can request a verification code with their registered email. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
@@ -37,7 +37,7 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0008_processing`.
+With the sample settings the row contains `dataforge` and `0009_publication`.
 
 ## Authentication API
 
@@ -256,3 +256,28 @@ Use these routes under `/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}`
 | GET `/changes` | List draft row, column, publication and restore events grouped by transaction and operation |
 
 Publishing requires dataset publish permission. Restoration requires edit permission and discards current draft edits. A restored draft can be published as the next version. Existing snapshot URLs and version numbers remain valid. Database triggers protect published rows from edits and populate version records for both publication routes. Dataset deletion retains its existing cascade behavior. Migration 0008 backfills existing publications and transformation lineage. Transaction-level change tracking begins when the migration is applied.
+
+## Review and publish
+
+Use the dataset routes under `/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}`. An editor or admin submits the draft with POST `/reviews`. The first submission enables reviewed publishing for that dataset. Subsequent submissions supersede any pending review. Datasets that have never entered review support direct admin publication through the existing versions and snapshots routes.
+
+Readers can list reviews and inspect the exact schema and rows at GET `/reviews/{review_id}`. A different workspace admin posts `{"decision":"approve","comment":"Ready for customers"}` or `{"decision":"reject","comment":"Correct the missing IDs"}` to `/reviews/{review_id}/decision`. Approval publishes the reviewed draft in one transaction with its publication event and pending deliveries. If the draft changed, submit it again. Existing published versions remain available during review.
+
+## Connect an external application
+
+1. An admin creates a dataset key with POST `/api-keys` on the dataset route. Example body: `{"name":"Inventory app","scopes":["records:read","exports:read"],"lifetime_days":30}`. Copy the returned `key` into the application's secret store. DataForge stores its digest. GET `/api-keys` lists metadata and DELETE `/api-keys/{key_id}` revokes access.
+2. Send the key in the `X-API-Key` header to the external API. GET `/api/v1/published/datasets/{dataset_id}/records` returns the published schema, numbered version and records. Use the version returned on the first page for subsequent requests. Pages use stable record-ID order, `limit` (1–100) and `offset`. Authorization runs before each cache lookup.
+3. GET `/api/v1/published/datasets/{dataset_id}/export?version=1&format=xlsx` downloads the chosen publication with the export scope. Choose `csv`, `xlsx` or `json`. Omitting the version selects the latest publication. Authenticated workspace readers can also GET `/versions/{version}/export?format=csv` on the dataset route. JSON preserves nested values and types. Spreadsheet downloads serialize nested values as JSON text and protect formula-like text.
+
+```sh
+curl --fail-with-body -H "X-API-Key: $DATAFORGE_API_KEY" \
+  "$DATAFORGE_ORIGIN/api/v1/published/datasets/$DATASET_ID/records?version=1&limit=100&offset=0"
+```
+
+### Publication webhooks
+
+Set `WEBHOOK_DESTINATIONS` in the private API and worker environments. It is a JSON object keyed by workspace UUID, then destination name. Each destination contains an HTTPS `url` and independently generated `secret` of at least 32 characters. An admin subscribes a dataset with POST `/webhooks` and body `{"destination":"inventory-app"}`. GET `/webhooks` lists subscriptions, DELETE `/webhooks/{hook_id}` disables delivery, and GET `/webhook-deliveries` shows attempts and HTTP status.
+
+The existing Celery scheduler checks pending deliveries every 15 seconds. A publication emits a `dataset.published` event with `id`, `dataset_id` and `version`. The receiver can use that version and its own dataset key to fetch the published records. Delivery is at least once. Deduplicate by event ID (`Idempotency-Key`) and return a 2xx response after accepting the event. Failed deliveries retry with exponential backoff for up to six attempts.
+
+Verify `X-DataForge-Signature` against `sha256=` followed by the hex HMAC-SHA256 of the timestamp header, a period, and the raw request body, using the shared destination secret. Compare in constant time and reject stale timestamps. The webhook URL and signing secret stay in the deployment environment.
