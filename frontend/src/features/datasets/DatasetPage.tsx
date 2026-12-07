@@ -44,7 +44,7 @@ export default function DatasetPage() {
         {counts.data?.records ?? "…"} records · {counts.data?.columns ?? "…"}{" "}
         columns
       </p>
-      <LibraryTools path={path} />
+      <LibraryTools path={path} name={ds.data.name} />
       <div className="tabs">
         {[
           "Records",
@@ -75,17 +75,42 @@ export default function DatasetPage() {
             action={
               edit
                 ? (c) => (
-                    <button
-                      onClick={() => {
-                        if (confirm("Remove this column and its values?"))
-                          void a.run(
-                            () => api(path + "/columns/" + c.id, "DELETE"),
-                            "Column removed",
-                          );
-                      }}
-                    >
-                      Remove
-                    </button>
+                    <div className="row">
+                      <details>
+                        <summary>Edit column</summary>
+                        <ActionForm
+                          key={c.name + "-" + c.kind}
+                          label="Save column"
+                          fields={[
+                            {
+                              key: "name",
+                              label: "Column name",
+                              initial: c.name,
+                            },
+                            {
+                              key: "kind",
+                              label: "Type",
+                              options: kinds,
+                              initial: c.kind,
+                            },
+                          ]}
+                          submit={(v) =>
+                            api(path + "/columns/" + c.id, "PUT", v)
+                          }
+                        />
+                      </details>
+                      <button
+                        onClick={() => {
+                          if (confirm("Remove this column and its values?"))
+                            void a.run(
+                              () => api(path + "/columns/" + c.id, "DELETE"),
+                              "Column removed",
+                            );
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
                   )
                 : undefined
             }

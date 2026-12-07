@@ -1266,6 +1266,9 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.patch(url, json=update)).status_code, 200)
         self.assertEqual((await self.client.patch(url, json=update)).status_code, 409)
         self.assertEqual((await self.client.get(root + "/search?q=Stock")).json()[0]["id"], ds)
+        rename = {"name": "Warehouse", "expected_name": "Stock"}
+        self.assertEqual((await self.client.patch(base, json=rename)).status_code, 200)
+        self.assertEqual((await self.client.patch(base, json=rename)).status_code, 409)
         stranger = await self.device()
         await self.register("other")
         stranger.headers.update(await self.login(stranger, "other"))

@@ -81,6 +81,16 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await expect(
     page.getByRole("cell", { name: "5", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  const stock = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "stock", exact: true }) });
+  await stock.getByText("Edit column", { exact: true }).click();
+  await stock.getByLabel("Column name", { exact: true }).fill("quantity");
+  await stock.getByRole("button", { name: "Save column" }).click();
+  await expect(
+    page.getByRole("cell", { name: "quantity", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Quality", exact: true }).click();
   await page.getByRole("button", { name: "Run validation" }).click();
   await expect(
@@ -194,6 +204,13 @@ test("a mobile business user recovers access, switches workspaces and imports a 
     page.getByRole("heading", { name: "Expense ledger" }),
   ).toBeVisible();
   await page.getByText("Organize dataset", { exact: true }).click();
+  await page
+    .getByLabel("Dataset name", { exact: true })
+    .fill("Travel expenses");
+  await page.getByRole("button", { name: "Rename dataset" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Travel expenses" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Add to favorites" }).click();
   await page
     .getByRole("navigation")
@@ -201,7 +218,7 @@ test("a mobile business user recovers access, switches workspaces and imports a 
     .click();
   await page.getByRole("button", { name: "Favorites", exact: true }).click();
   await expect(
-    page.getByRole("cell", { name: "Expense ledger" }),
+    page.getByRole("cell", { name: "Travel expenses" }),
   ).toBeVisible();
   await page
     .getByRole("navigation")

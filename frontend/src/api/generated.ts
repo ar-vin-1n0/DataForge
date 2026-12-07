@@ -883,7 +883,8 @@ export interface paths {
         delete: operations["delete_api_v1_workspaces__workspace_id__datasets__dataset_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename */
+        patch: operations["rename_api_v1_workspaces__workspace_id__datasets__dataset_id__patch"];
         trace?: never;
     };
     "/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}/api-keys": {
@@ -2400,6 +2401,13 @@ export interface components {
              * @enum {string}
              */
             kind: "dataset";
+        };
+        /** DatasetRename */
+        DatasetRename: {
+            /** Expected Name */
+            expected_name: string;
+            /** Name */
+            name: string;
         };
         /** DatasetResponse */
         DatasetResponse: {
@@ -5898,6 +5906,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_api_v1_workspaces__workspace_id__datasets__dataset_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatasetRename"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

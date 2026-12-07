@@ -4,7 +4,13 @@ import { api } from "../../api/client";
 import { useStudio } from "../../app/context";
 import { useData, useAction, ErrorText } from "../../components/ui";
 import ActionForm from "../../components/ActionForm";
-export default function LibraryTools({ path }: { path: string }) {
+export default function LibraryTools({
+  path,
+  name,
+}: {
+  path: string;
+  name: string;
+}) {
   const { ws, can } = useStudio(),
     nav = useNavigate(),
     tags = useData<string[]>(path + "/tags"),
@@ -63,6 +69,26 @@ export default function LibraryTools({ path }: { path: string }) {
           }
         />
       )}{" "}
+      {can("dataset:update") && (
+        <ActionForm
+          key={name}
+          label="Rename dataset"
+          fields={[{ key: "name", label: "Dataset name", initial: name }]}
+          submit={(v) => api(path, "PATCH", { ...v, expected_name: name })}
+        />
+      )}
+      {can("dataset:delete") && (
+        <ActionForm
+          label="Delete dataset"
+          confirm={
+            "Permanently delete " + name + " and its published versions?"
+          }
+          submit={async () => {
+            await api(path, "DELETE");
+            nav("/w/" + ws.id + "/datasets");
+          }}
+        />
+      )}
       {a.feedback}
     </details>
   );

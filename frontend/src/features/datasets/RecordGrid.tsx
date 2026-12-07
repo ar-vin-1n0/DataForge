@@ -15,6 +15,10 @@ import {
 } from "../../components/ui";
 import { api } from "../../api/client";
 import ActionForm from "../../components/ActionForm";
+function inputValue(value: unknown, kind: string) {
+  if (value == null) return "";
+  return kind === "text" ? String(value) : JSON.stringify(value);
+}
 export default function RecordGrid({
   path,
   cols,
@@ -149,13 +153,19 @@ export default function RecordGrid({
               const f = new FormData(e.currentTarget);
               void a.run(async () => {
                 const values = Object.fromEntries(
-                  cols.map((c) => {
-                    const v = String(f.get(c.name) ?? "");
-                    return [
-                      c.name,
-                      v === "" ? null : c.kind === "text" ? v : JSON.parse(v),
-                    ];
-                  }),
+                  cols
+                    .filter(
+                      (c) =>
+                        !row.id ||
+                        f.get(c.name) !== inputValue(row.data[c.name], c.kind),
+                    )
+                    .map((c) => {
+                      const v = String(f.get(c.name) ?? "");
+                      return [
+                        c.name,
+                        v === "" ? null : c.kind === "text" ? v : JSON.parse(v),
+                      ];
+                    }),
                 );
                 await api(
                   path + "/records" + (row.id ? "/" + row.id : ""),
@@ -172,13 +182,7 @@ export default function RecordGrid({
               <Field key={c.id} label={c.name}>
                 <input
                   name={c.name}
-                  defaultValue={
-                    row.data[c.name] == null
-                      ? ""
-                      : c.kind === "text"
-                        ? row.data[c.name]
-                        : JSON.stringify(row.data[c.name])
-                  }
+                  defaultValue={inputValue(row.data[c.name], c.kind)}
                 />
               </Field>
             ))}
