@@ -1,0 +1,43 @@
+from fastapi import HTTPException
+from sqlalchemy import String, cast
+from sqlmodel import select
+
+from app.models import DraftRecord
+from app.services.datasets import columns
+from app.services.schema_detection import check
+
+
+async def find(db, dataset_id, record_id):
+    row = await db.scalar(
+        select(DraftRecord).where(DraftRecord.dataset_id == dataset_id, DraftRecord.id == record_id)
+    )
+    if row is None:
+        raise HTTPException(404, "Record not found")
+    return row
+
+
+async def write(db, dataset_id, data, row=None):
+    check(data, {col.name: col.kind for col in await columns(db, dataset_id)})
+    if row is None:
+        row = DraftRecord(dataset_id=dataset_id, data=data)
+        db.add(row)
+    else:
+        row.data = {**row.data, **data}
+    await db.flush()
+    return row
+
+
+async def page(db, dataset_id, limit, offset, q=None, sort=None, descending=False):
+    stmt = select(DraftRecord).where(DraftRecord.dataset_id == dataset_id)
+    if q:
+        stmt = stmt.where(cast(DraftRecord.data, String).icontains(q, autoescape=True))
+    if sort:
+        if sort not in {c.name for c in await columns(db, dataset_id)}:
+            raise HTTPException(422, "Unknown sort column")
+        value = DraftRecord.data[sort]
+        stmt = stmt.order_by(value.desc() if descending else value.asc())
+    return (
+        await db.scalars(
+            stmt.order_by(DraftRecord.created_at, DraftRecord.id).limit(limit).offset(offset)
+        )
+    ).all()

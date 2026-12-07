@@ -15,7 +15,7 @@ docker compose exec api alembic upgrade head
 docker compose exec api alembic current
 ```
 
-Expect `0005_account_events (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
+Expect `0006_ingestion (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
 Compose uses a named volume for PostgreSQL. For an existing installation, keep its JWT secret and add an independently generated `OTP_SECRET` to `.env` before recreating the API container. Existing unverified users can request a verification code with their registered email. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
@@ -37,7 +37,7 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0005_account_events`.
+With the sample settings the row contains `dataforge` and `0006_ingestion`.
 
 ## Authentication API
 
@@ -161,3 +161,39 @@ docker compose down
 ```
 
 The database volume persists between runs.
+
+## Data ingestion
+
+Apply `alembic upgrade head` and open the **ingestion** routes in Scalar. All paths below are relative to `/api/v1/workspaces/{workspace_id}/datasets`.
+
+| Operation | Endpoint |
+| --- | --- |
+| Create or list datasets | POST or GET at the collection root |
+| Read or delete a dataset | GET or DELETE `/{dataset_id}` |
+| Import a file into a new dataset | POST `/uploads`, multipart fields `name` and `file` |
+| Import a configured connector into a new dataset | POST `/connectors`, JSON body `{"connector":"inventory"}` |
+| List successful imports or download an original | GET `/uploads` or `/uploads/{upload_id}/file` |
+| Preview draft rows | GET `/{dataset_id}/preview?limit=20` |
+| List or add columns | GET or POST `/{dataset_id}/columns` |
+| Rename, change type, or remove a column | PUT or DELETE `/{dataset_id}/columns/{column_id}` |
+| Search and page through drafts | GET `/{dataset_id}/records?q=pear&sort=quantity&descending=true&limit=20&offset=0` |
+| Add, read, patch or remove a draft | POST `/{dataset_id}/records`, GET/PATCH/DELETE `/{dataset_id}/records/{record_id}` |
+
+Use UTF-8 CSV with a header, the first worksheet of an XLSX workbook with a header, or a JSON array of objects. Each import accepts up to 5 MiB, 10,000 rows, 256 columns and 250,000 cells. Integer, number, boolean, text and JSON columns are inferred across the rows. Missing fields and nulls are allowed. JSON preserves nested values. To edit a draft, send only changed fields inside `{"data":{"quantity":4}}`. Changing a column type validates existing values. Renaming or removing a column updates draft keys in the same transaction.
+
+Viewers can read workspace datasets and download sources. Contributors can also import or create datasets, editors can change columns and records, and admins can delete datasets. Archived workspaces allow reads. Original files and connector snapshots are private PostgreSQL binary values, committed alongside the dataset, JSONB drafts and import history. Deleting a dataset removes its rows, columns, source and history.
+
+### Connector configuration
+
+Set `INGESTION_CONNECTORS` in the API environment to a JSON object keyed by workspace UUID, then recreate the API service. Configure a named HTTPS GET endpoint returning a JSON array, or a PostgreSQL table or view using a read-only database account. REST sources can supply static request headers. Configure credentials in the private environment.
+
+```json
+{
+  "00000000-0000-0000-0000-000000000001": {
+    "inventory": {"type":"rest","url":"https://inventory.example.com/items"},
+    "orders": {"type":"postgres","dsn":"postgresql://reader@db.example.com/shop","schema":"public","table":"orders"}
+  }
+}
+```
+
+A connector imports one response or table snapshot per request. The API accepts a configured connector name. The configured source determines the destination host and database query.
