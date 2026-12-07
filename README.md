@@ -15,7 +15,7 @@ docker compose exec api alembic upgrade head
 docker compose exec api alembic current
 ```
 
-Expect `0006_ingestion (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
+Expect `0007_quality (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
 Compose uses a named volume for PostgreSQL. For an existing installation, keep its JWT secret and add an independently generated `OTP_SECRET` to `.env` before recreating the API container. Existing unverified users can request a verification code with their registered email. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
@@ -37,7 +37,7 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0006_ingestion`.
+With the sample settings the row contains `dataforge` and `0007_quality`.
 
 ## Authentication API
 
@@ -197,3 +197,27 @@ Set `INGESTION_CONNECTORS` in the API environment to a JSON object keyed by work
 ```
 
 A connector imports one response or table snapshot per request. The API accepts a configured connector name. The configured source determines the destination host and database query.
+
+## Validate, transform and publish a dataset
+
+Use these routes under `/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}`. Workspace editors and admins can configure rules, generate reports and transform drafts. Admins can publish snapshots. Workspace readers can inspect reports, transformation history and snapshots.
+
+1. **Detect invalid records.** Optionally POST `{"kind":"min","column":"quantity","value":0}` to `/validation/rules`. Supported rules are required, unique, min, max and one_of. List rules with GET, replace one with PUT or delete one at `/validation/rules/{rule_id}`. POST `/validation/reports` to scan the current draft. Built-in checks find duplicate rows, missing or blank values, unexpected columns and incompatible types. All occurrences of a duplicate are reported. The report counts affected records once and counts each issue by category.
+2. **Inspect and correct.** GET `/validation/reports/{report_id}/invalid-records` for a paginated list of captured row values, record IDs and reasons. Edit a record using its existing draft PATCH endpoint. Run another report to measure the result. Previous reports retain the values observed during their run.
+3. **Transform.** POST an ordered list of steps to `/transformations`. A successful request returns an `output_dataset_id` for a new editable dataset with its own validation rules. Failed steps roll back the operation. GET `/transformations` on the input dataset to retrieve saved configurations and output IDs.
+
+```json
+{
+  "name": "Clean inventory",
+  "steps": [
+    {"op":"fill","column":"quantity","value":0},
+    {"op":"convert","column":"quantity","kind":"integer"},
+    {"op":"deduplicate","keys":["sku"]},
+    {"op":"calculate","left":"quantity","right":"unit_price","operator":"multiply","output":"value"}
+  ]
+}
+```
+
+Scalar documents each step's parameters. Rename and remove operate on columns. Filter retains rows matching a JSON value. Deduplication retains the first row per key or complete record. Merge appends rows with matching schemas. Inner and left joins require a second dataset in the same workspace and prefix conflicting right-side names with `right_`. Aggregation supports count of non-null values, sum and mean by one group column. Calculations support arithmetic on two columns. Processing accepts up to 10,000 input records per dataset and 32 steps per request.
+
+4. **Publish.** Use the output dataset ID and POST `/snapshots`. GET `/snapshots/{version}` to read the published column definitions and records, or GET `/snapshots` for version history. Draft edits leave published versions intact. Publishing is an explicit admin decision and does not require a passing quality report. Dataset deletion also deletes its snapshots and quality reports.
