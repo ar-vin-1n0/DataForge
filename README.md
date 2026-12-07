@@ -15,7 +15,7 @@ docker compose exec api alembic upgrade head
 docker compose exec api alembic current
 ```
 
-Expect `0007_quality (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
+Expect `0008_processing (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
 Compose uses a named volume for PostgreSQL. For an existing installation, keep its JWT secret and add an independently generated `OTP_SECRET` to `.env` before recreating the API container. Existing unverified users can request a verification code with their registered email. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
@@ -37,7 +37,7 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0007_quality`.
+With the sample settings the row contains `dataforge` and `0008_processing`.
 
 ## Authentication API
 
@@ -221,3 +221,38 @@ Use these routes under `/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}`
 Scalar documents each step's parameters. Rename and remove operate on columns. Filter retains rows matching a JSON value. Deduplication retains the first row per key or complete record. Merge appends rows with matching schemas. Inner and left joins require a second dataset in the same workspace and prefix conflicting right-side names with `right_`. Aggregation supports count of non-null values, sum and mean by one group column. Calculations support arithmetic on two columns. Processing accepts up to 10,000 input records per dataset and 32 steps per request.
 
 4. **Publish.** Use the output dataset ID and POST `/snapshots`. GET `/snapshots/{version}` to read the published column definitions and records, or GET `/snapshots` for version history. Draft edits leave published versions intact. Publishing is an explicit admin decision and does not require a passing quality report. Dataset deletion also deletes its snapshots and quality reports.
+
+## Background processing
+
+Apply `alembic upgrade head` and start the Compose API, worker and scheduler. The worker consumes Celery messages from Redis DB 1 via `CELERY_BROKER_URL`. The scheduler runs recovery every minute. PostgreSQL stores job inputs, status, attempts, logs and result IDs. Broker messages carry the job ID.
+
+Under `/api/v1/workspaces/{workspace_id}/jobs`, POST to one of these paths to enqueue work. Each returns HTTP 202 and a job ID.
+
+| Path | Input | Successful result ID |
+| --- | --- | --- |
+| `/imports` | Multipart dataset name and CSV, XLSX or JSON file | Upload |
+| `/connectors` | JSON with a managed `connector_id` | Upload |
+| `/validation` | JSON with `dataset_id` | Quality report |
+| `/transform` | JSON with `dataset_id` and a `pipeline` containing the output name and steps | Transformation |
+
+GET the jobs collection for paginated execution history, `/{job_id}` for progress and `/{job_id}/logs` for attempt and stage details. Workspace admins can POST to `/{job_id}/cancel`. Cancellation prevents pending results from committing. Running operations observe cancellation at processing checkpoints. The worker rechecks workspace permissions before processing.
+
+The scheduler redispatches unfinished jobs. A PostgreSQL transaction lock permits one active worker per job. Output and successful status commit together. Transient failures and interrupted attempts can be retried up to three attempts in total. Invalid inputs fail immediately. A hard worker timeout is ten minutes.
+
+Workspace admins manage named connector bindings with GET/POST on `/api/v1/workspaces/{workspace_id}/connectors` and PUT/DELETE on `/{connector_id}`. For example, submit `{"name":"Inventory feed","source":"inventory"}` to bind the operator-configured source named `inventory` in that workspace's `INGESTION_CONNECTORS` entry. Endpoints and credentials live in the private worker environment. Existing synchronous import, validation and transformation endpoints remain available.
+
+## Dataset version control
+
+Use these routes under `/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}`.
+
+| Method and path | Result |
+| --- | --- |
+| POST or GET `/versions` | Publish a numbered version or list version history |
+| GET `/versions/{number}` | Read the published schema and rows |
+| GET `/versions/compare?before=1&after=2` | Added, removed and modified record IDs plus schema changes |
+| POST `/versions/{number}/restore` | Replace the current draft with the selected schema and original record IDs |
+| GET `/state` | Report whether the draft matches the latest publication |
+| GET `/lineage` | Trace transformation, merge and join inputs recursively |
+| GET `/changes` | List draft row, column, publication and restore events grouped by transaction and operation |
+
+Publishing requires dataset publish permission. Restoration requires edit permission and discards current draft edits. A restored draft can be published as the next version. Existing snapshot URLs and version numbers remain valid. Database triggers protect published rows from edits and populate version records for both publication routes. Dataset deletion retains its existing cascade behavior. Migration 0008 backfills existing publications and transformation lineage. Transaction-level change tracking begins when the migration is applied.
