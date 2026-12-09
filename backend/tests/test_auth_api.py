@@ -1286,6 +1286,12 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             {"quality.invalid", "pipeline.blocked", "job.succeeded"} <= {n["kind"] for n in alerts}
         )
+        alert = next(n for n in alerts if n["kind"] == "pipeline.blocked")
+        inspected = await self.client.get(api + "/runs/" + alert["resource_id"])
+        self.assertEqual(inspected.status_code, 200, inspected.text)
+        self.assertEqual(inspected.json()["attention_step"], "check")
+        self.assertEqual(inspected.json()["affected_dataset_id"], ds)
+        self.assertEqual(inspected.json()["pipeline_id"], pid)
         read = await self.client.post(root + "/notifications/" + alerts[0]["id"] + "/read")
         self.assertTrue(read.json()["is_read"])
         nodes[1]["operation"]["stop_on_invalid"] = False

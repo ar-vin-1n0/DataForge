@@ -1,4 +1,5 @@
 import { ChangeList } from "../publications/Publication";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../api/client";
 import {
@@ -18,8 +19,20 @@ export default function Versions({
   edit: boolean;
 }) {
   const state = useData(path + "/state"),
-    versions = useData<any[]>(path + "/versions?limit=100");
-  const options = (versions.data ?? []).map((v) => String(v.version));
+    versions = useQuery({
+      queryKey: [path, "version-options"],
+      queryFn: async () => {
+        const numbers: string[] = [];
+        for (let offset = 0; ; offset += 100) {
+          const versions = await api<{ version: number }[]>(
+            path + "/versions?limit=100&offset=" + offset,
+          );
+          numbers.push(...versions.map((v) => String(v.version)));
+          if (versions.length < 100) return numbers;
+        }
+      },
+    });
+  const options = versions.data ?? [];
   const lineage = useData<any[]>(path + "/lineage");
   const a = useAction(),
     [diff, set] = useState<any>(null);
@@ -56,30 +69,41 @@ export default function Versions({
         {a.feedback}
       </Panel>
       <Panel title="Compare two versions">
-        <ActionForm
-          fields={[
-            { key: "before", label: "Earlier version", options },
-            { key: "after", label: "Later version", options },
-          ]}
-          label="Compare versions"
-          submit={async (v) => {
-            const [before, after] = await Promise.all([
-              api(path + "/versions/" + v.before),
-              api(path + "/versions/" + v.after),
-            ]);
-            set({
-              before,
-              after,
-              summary: await api(
-                path +
-                  "/versions/compare?before=" +
-                  v.before +
-                  "&after=" +
-                  v.after,
-              ),
-            });
-          }}
-        />
+        <ErrorText error={versions.error} />
+        {options.length > 1 ? (
+          <ActionForm
+            key={options.join(",")}
+            fields={[
+              {
+                key: "before",
+                label: "Earlier version",
+                initial: options[1],
+                options,
+              },
+              { key: "after", label: "Later version", options },
+            ]}
+            label="Compare versions"
+            submit={async (v) => {
+              const [before, after] = await Promise.all([
+                api(path + "/versions/" + v.before),
+                api(path + "/versions/" + v.after),
+              ]);
+              set({
+                before,
+                after,
+                summary: await api(
+                  path +
+                    "/versions/compare?before=" +
+                    v.before +
+                    "&after=" +
+                    v.after,
+                ),
+              });
+            }}
+          />
+        ) : (
+          <p>Comparison requires two published versions.</p>
+        )}
         {diff && (
           <>
             <p>

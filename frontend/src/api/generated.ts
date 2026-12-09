@@ -3503,6 +3503,8 @@ export interface components {
         };
         /** RunDetail */
         RunDetail: {
+            /** Affected Dataset Id */
+            affected_dataset_id: string | null;
             /** Attempt */
             attempt: number;
             /** Attention Step */

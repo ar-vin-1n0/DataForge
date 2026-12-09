@@ -94,6 +94,7 @@ class RunInfo(BaseModel):
 
 
 class RunDetail(RunInfo):
+    affected_dataset_id: UUID | None
     pipeline_id: UUID
     definition: Definition
     attention_step: str | None

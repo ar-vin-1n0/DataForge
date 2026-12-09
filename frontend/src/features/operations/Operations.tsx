@@ -86,6 +86,29 @@ export default function Operations({
                         Run pipeline again
                       </button>
                     )}
+                  {run.data.attention_step && (
+                    <p>
+                      Step requiring attention: {run.data.attention_step}.{" "}
+                      {run.data.affected_dataset_id && (
+                        <Link
+                          to={
+                            base +
+                            "/datasets/" +
+                            run.data.affected_dataset_id +
+                            "?tab=Quality" +
+                            (run.data.outputs[run.data.attention_step]
+                              ?.report_id
+                              ? "&report=" +
+                                run.data.outputs[run.data.attention_step]
+                                  .report_id
+                              : "")
+                          }
+                        >
+                          Inspect affected dataset
+                        </Link>
+                      )}
+                    </p>
+                  )}
                   {run.data.error && <p role="alert">{run.data.error}</p>}
                   {run.data.definition.steps.map((step: any) => (
                     <details
