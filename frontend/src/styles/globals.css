@@ -987,3 +987,40 @@ dialog::backdrop {
     display: none;
   }
 }
+@media (max-width: 380px) {
+  .top {
+    height: auto;
+    min-height: 65px;
+    flex-wrap: wrap;
+  }
+  .top .searchbox {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .toolbar,
+  .pager,
+  .actionform,
+  .row {
+    flex-wrap: wrap;
+  }
+  .grid-controls input,
+  .grid-controls select,
+  .panel input,
+  .panel select,
+  .toolbar input {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .grid-controls,
+  .toolbar,
+  .record-sheet form,
+  .record-sheet .field {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .grid-controls label,
+  .field {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}

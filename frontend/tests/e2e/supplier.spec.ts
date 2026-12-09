@@ -4,84 +4,7 @@ import { test, expect, type Page } from "@playwright/test";
 
 test.use({ actionTimeout: 10000 });
 
-async function catalogue(
-  page: Page,
-  count: number,
-  width: "single" | "wide" | "standard" = "standard",
-  role = "editor",
-) {
-  const rows = Array.from({ length: count }, (_, i) => ({
-    id: "r" + i,
-    data: {
-      product_id: String(123 + i).padStart(5, "0"),
-      product: i ? "Cable " + i : "Mouse",
-      price: i === 1 ? null : 500,
-    },
-  }));
-  const names =
-    width === "single"
-      ? ["product_id"]
-      : [
-          "product_id",
-          "product",
-          "price",
-          ...(width === "wide"
-            ? Array.from({ length: 17 }, (_, i) => "Supplier attribute " + i)
-            : []),
-        ];
-  await page.addInitScript(() => {
-    document.cookie = "__Host-dataforge-csrf=test; secure; path=/";
-  });
-  await page.route("**/api/v1/**", async (route) => {
-    const url = new URL(route.request().url()),
-      p = url.pathname.split("/api/v1")[1];
-    let data: unknown = [];
-    if (p === "/auth/refresh") data = { access_token: "fixture" };
-    else if (p === "/auth/me")
-      data = { id: role, email: role + "@example.test", username: role };
-    else if (p === "/users/me/preferences") data = { theme: "light" };
-    else if (p === "/workspaces")
-      data = [
-        { id: "supplier", name: "Supplier operations" },
-        { id: "sales", name: "Sales" },
-      ];
-    else if (p.endsWith("/permissions"))
-      data = [
-        "dataset:read",
-        ...(role === "viewer" ? [] : ["dataset:update"]),
-        ...(role === "admin" ? ["dataset:publish"] : []),
-      ];
-    else if (p.endsWith("/datasets/catalogue"))
-      data = { id: "catalogue", name: "Supplier catalogue" };
-    else if (p.endsWith("/statistics"))
-      data = { records: count, columns: names.length };
-    else if (p.endsWith("/columns"))
-      data = names.map((name) => ({
-        id: name,
-        name,
-        kind: name === "price" ? "integer" : "text",
-      }));
-    else if (p.endsWith("/state")) data = { state: "draft", latest_version: 1 };
-    else if (p.endsWith("/records")) {
-      const offset = Number(url.searchParams.get("offset")),
-        limit = Number(url.searchParams.get("limit"));
-      data = rows
-        .filter((r) =>
-          JSON.stringify(r.data).includes(url.searchParams.get("q") || ""),
-        )
-        .slice(offset, offset + limit);
-    } else if (route.request().method() === "PATCH") {
-      const row = rows.find((r) => p.endsWith("/" + r.id));
-      Object.assign(row!.data, route.request().postDataJSON().data);
-      data = row;
-    }
-    await route.fulfill({ json: data });
-  });
-  await page.goto("/w/supplier/datasets/catalogue");
-  await expect(
-    page.getByRole("heading", { name: "Supplier catalogue" }),
-  ).toBeVisible();
-}
+import { catalogue } from "./catalogue";
 const btn = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 for (const n of [0, 24, 25, 26, 50])
@@ -271,5 +194,46 @@ test("conflicting save retains the edited value and retries against the inspecte
   await expect(page.getByRole("region", { name: "Record editor" })).toHaveCount(
     0,
   );
+  expect(writes).toBe(2);
+});
+
+test("loading, repeated submission and recovery preserve the typed price", async ({
+  page,
+}) => {
+  await catalogue(page, 1);
+  let release!: () => void;
+  const loaded = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/catalogue/columns", async (route) => {
+    await loaded;
+    await route.fallback();
+  });
+  await page.reload();
+  await expect(page.getByText("Loading…").first()).toBeVisible();
+  release();
+  await btn(page, "Edit").click();
+  const price = page.getByLabel("price", { exact: true });
+  await price.fill("525");
+  let finish!: () => void,
+    writes = 0;
+  const pending = new Promise<void>((resolve) => (finish = resolve));
+  await page.route("**/records/r0", async (route) => {
+    writes++;
+    if (writes === 1) {
+      await pending;
+      await route.fulfill({ status: 503, json: { detail: "Try again" } });
+    } else await route.fallback();
+  });
+  const save = btn(page, "Save record");
+  await save.click();
+  await expect(save).toBeDisabled();
+  await save.evaluate((button) => button.closest("form")!.requestSubmit());
+  finish();
+  await expect(page.getByText("Try again")).toBeVisible();
+  expect(writes).toBe(1);
+  await expect(price).toHaveValue("525");
+  await save.click();
+  await expect(
+    page.getByRole("cell", { name: "525", exact: true }),
+  ).toBeVisible();
   expect(writes).toBe(2);
 });
