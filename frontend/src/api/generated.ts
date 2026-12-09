@@ -1602,6 +1602,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}/webhook-deliveries/{delivery_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Delivery */
+        post: operations["retry_delivery_api_v1_workspaces__workspace_id__datasets__dataset_id__webhook_deliveries__delivery_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}/webhooks": {
         parameters: {
             query?: never;
@@ -1871,6 +1888,23 @@ export interface paths {
         put?: never;
         /** Mark Read */
         post: operations["mark_read_api_v1_workspaces__workspace_id__notifications__notification_id__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/notifications/{notification_id}/target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Target */
+        get: operations["target_api_v1_workspaces__workspace_id__notifications__notification_id__target_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2221,6 +2255,8 @@ export interface components {
              * Format: binary
              */
             file: string;
+            /** Identifier */
+            identifier?: string | null;
             /** Sheet */
             sheet?: string | null;
         };
@@ -2231,6 +2267,8 @@ export interface components {
              * Format: binary
              */
             file: string;
+            /** Identifier */
+            identifier?: string | null;
             /** Name */
             name: string;
             /** Sheet */
@@ -2243,6 +2281,8 @@ export interface components {
              * Format: binary
              */
             file: string;
+            /** Identifier */
+            identifier?: string | null;
             /** Name */
             name: string;
             /** Sheet */
@@ -2328,6 +2368,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Is Identifier
+             * @default false
+             */
+            is_identifier: boolean;
             /**
              * Kind
              * @enum {string}
@@ -2550,6 +2595,11 @@ export interface components {
             next_attempt: string;
             /** Status */
             status: string;
+            /**
+             * Webhook Id
+             * Format: uuid
+             */
+            webhook_id: string;
         };
         /** EmailVerificationConfirm */
         EmailVerificationConfirm: {
@@ -3453,6 +3503,8 @@ export interface components {
         };
         /** RunDetail */
         RunDetail: {
+            /** Affected Dataset Id */
+            affected_dataset_id: string | null;
             /** Attempt */
             attempt: number;
             /** Attention Step */
@@ -3479,6 +3531,11 @@ export interface components {
             outputs: {
                 [key: string]: unknown;
             };
+            /**
+             * Pipeline Id
+             * Format: uuid
+             */
+            pipeline_id: string;
             /** Status */
             status: string;
             /** Trigger */
@@ -8041,6 +8098,39 @@ export interface operations {
             };
         };
     };
+    retry_delivery_api_v1_workspaces__workspace_id__datasets__dataset_id__webhook_deliveries__delivery_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dataset_id: string;
+                delivery_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     subscriptions_api_v1_workspaces__workspace_id__datasets__dataset_id__webhooks_get: {
         parameters: {
             query?: {
@@ -8181,6 +8271,7 @@ export interface operations {
     history_api_v1_workspaces__workspace_id__jobs_get: {
         parameters: {
             query?: {
+                connector_id?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -8673,6 +8764,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Notification"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    target_api_v1_workspaces__workspace_id__notifications__notification_id__target_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                notification_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

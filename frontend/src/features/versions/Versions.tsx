@@ -1,5 +1,7 @@
+import { ChangeList } from "../publications/Publication";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, download } from "../../api/client";
+import { api } from "../../api/client";
 import {
   Panel,
   Collection,
@@ -16,6 +18,21 @@ export default function Versions({
   path: string;
   edit: boolean;
 }) {
+  const state = useData(path + "/state"),
+    versions = useQuery({
+      queryKey: [path, "version-options"],
+      queryFn: async () => {
+        const numbers: string[] = [];
+        for (let offset = 0; ; offset += 100) {
+          const versions = await api<{ version: number }[]>(
+            path + "/versions?limit=100&offset=" + offset,
+          );
+          numbers.push(...versions.map((v) => String(v.version)));
+          if (versions.length < 100) return numbers;
+        }
+      },
+    });
+  const options = versions.data ?? [];
   const lineage = useData<any[]>(path + "/lineage");
   const a = useAction(),
     [diff, set] = useState<any>(null);
@@ -27,27 +44,6 @@ export default function Versions({
           fields={["version", "created_at"]}
           action={(v) => (
             <div className="row">
-              {["csv", "json", "xlsx"].map((f) => (
-                <button
-                  key={f}
-                  onClick={() =>
-                    a.run(
-                      () =>
-                        download(
-                          path +
-                            "/versions/" +
-                            v.version +
-                            "/export?format=" +
-                            f,
-                          "version-" + v.version + "." + f,
-                        ),
-                      "Downloaded",
-                    )
-                  }
-                >
-                  {f.toUpperCase()}
-                </button>
-              ))}
               {edit && (
                 <button
                   onClick={() => {
@@ -58,11 +54,13 @@ export default function Versions({
                             path + "/versions/" + v.version + "/restore",
                             "POST",
                           ),
-                        "Draft restored",
+                        "Draft restored. Live version " +
+                          state.data?.latest_version +
+                          " remains published.",
                       );
                   }}
                 >
-                  Restore
+                  Restore to draft
                 </button>
               )}
             </div>
@@ -71,29 +69,52 @@ export default function Versions({
         {a.feedback}
       </Panel>
       <Panel title="Compare two versions">
-        <ActionForm
-          fields={[
-            { key: "before", label: "Earlier version", type: "number", min: 1 },
-            { key: "after", label: "Later version", type: "number", min: 1 },
-          ]}
-          label="Compare versions"
-          submit={async (v) =>
-            set(
-              await api(
-                path +
-                  "/versions/compare?before=" +
-                  v.before +
-                  "&after=" +
-                  v.after,
-              ),
-            )
-          }
-        />
-        {diff && (
-          <Table
-            rows={[diff]}
-            fields={["added", "modified", "removed", "columns"]}
+        <ErrorText error={versions.error} />
+        {options.length > 1 ? (
+          <ActionForm
+            key={options.join(",")}
+            fields={[
+              {
+                key: "before",
+                label: "Earlier version",
+                initial: options[1],
+                options,
+              },
+              { key: "after", label: "Later version", options },
+            ]}
+            label="Compare versions"
+            submit={async (v) => {
+              const [before, after] = await Promise.all([
+                api(path + "/versions/" + v.before),
+                api(path + "/versions/" + v.after),
+              ]);
+              set({
+                before,
+                after,
+                summary: await api(
+                  path +
+                    "/versions/compare?before=" +
+                    v.before +
+                    "&after=" +
+                    v.after,
+                ),
+              });
+            }}
           />
+        ) : (
+          <p>Comparison requires two published versions.</p>
+        )}
+        {diff && (
+          <>
+            <p>
+              {diff.summary.added.length} added · {diff.summary.modified.length}{" "}
+              modified · {diff.summary.removed.length} removed
+            </p>
+            <ChangeList
+              before={diff.before.records}
+              after={diff.after.records}
+            />
+          </>
         )}
       </Panel>
       <Panel title="Dataset lineage">

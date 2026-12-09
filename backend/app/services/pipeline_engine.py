@@ -28,6 +28,13 @@ async def perform(db, job, checkpoint):
             outputs[key] = {"status": "skipped"}
             continue
         await checkpoint(35 + int(55 * (i - 1) / len(nodes)), f"Starting step {key}")
+        affected = getattr(op, "dataset_id", None) or (
+            outputs[source].get("dataset_id") if source else None
+        )
+        if affected:
+            await checkpoint(
+                35 + int(55 * (i - 1) / len(nodes)), f"Input dataset for {key}: {affected}"
+            )
         permission = {
             "dataset": Permission.DATASET_READ,
             "connector": Permission.DATASET_CREATE,

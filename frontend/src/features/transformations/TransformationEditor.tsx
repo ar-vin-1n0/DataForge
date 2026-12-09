@@ -114,6 +114,7 @@ export default function TransformationEditor({
             const config = { name, steps: [{ op, ...step }] };
             set({
               config,
+              before: await api(path + "/records?limit=5"),
               ...(await api(path + "/transformations/preview", "POST", config)),
             });
             saved("");
@@ -130,6 +131,16 @@ export default function TransformationEditor({
       {preview && (
         <>
           <h3>Preview · {preview.total} output records</h3>
+          <p>
+            Destination draft: {preview.config.name} · {operations[op]}
+          </p>
+          <p>Operation settings: {JSON.stringify(preview.config.steps[0])}</p>
+          <h4>Before · {name}</h4>
+          <Table
+            fields={columns}
+            rows={preview.before.map((r: any) => r.data)}
+          />
+          <h4>After · {preview.config.name}</h4>
           <Table fields={Object.keys(preview.columns)} rows={preview.records} />
           <button
             className="primary"

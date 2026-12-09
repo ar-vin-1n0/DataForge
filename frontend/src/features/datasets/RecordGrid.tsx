@@ -13,7 +13,7 @@ import {
   useAction,
   display,
 } from "../../components/ui";
-import { api } from "../../api/client";
+import { api, ApiError } from "../../api/client";
 import ActionForm from "../../components/ActionForm";
 function inputValue(value: unknown, kind: string) {
   if (value == null) return "";
@@ -43,6 +43,8 @@ export default function RecordGrid({
   const [field, setField] = useState(""),
     [equals, setEquals] = useState("");
   const match = useDebounce(equals);
+  const [latest, setLatest] = useState<any>(null);
+  const saving = useRef(false);
   const [dirty, setDirty] = useState(false);
   useEffect(() => {
     onDirty(dirty);
@@ -51,9 +53,11 @@ export default function RecordGrid({
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
   const identifier =
+    cols.find((c) => c.is_identifier) ??
     cols.find((c) =>
       ["product_id", "sku", "id"].includes(c.name.toLowerCase()),
-    ) ?? cols[0];
+    ) ??
+    cols[0];
   const visible = [identifier, ...cols.filter((c) => c !== identifier)].filter(
     (c) => c && !hidden.includes(c.name),
   );
@@ -75,6 +79,7 @@ export default function RecordGrid({
     guard(() => {
       opener.current = button;
       setDirty(false);
+      setLatest(null);
       choose(record);
     });
   }
@@ -108,6 +113,9 @@ export default function RecordGrid({
         : "") +
       (sort ? "&sort=" + encodeURIComponent(sort) + "&descending=" + desc : ""),
   );
+  useEffect(() => {
+    if (page > 0 && data.data?.length === 0) pg(page - 1);
+  }, [data.data, page]);
   const a = useAction();
   return (
     <>
@@ -331,7 +339,17 @@ export default function RecordGrid({
           role="region"
           className="editor record-sheet"
         >
-          <h3>{row.id ? "Edit record" : "Add record"}</h3>
+          <h3>
+            {row.id
+              ? "Edit record · " +
+                String(
+                  row.data[identifier?.name] ??
+                    row.data.product_id ??
+                    row.data.sku ??
+                    row.id,
+                )
+              : "Add record"}
+          </h3>
           <form
             key={row.id || "new"}
             onChange={(e) => {
@@ -345,32 +363,49 @@ export default function RecordGrid({
             }}
             onSubmit={(e) => {
               e.preventDefault();
+              if (saving.current) return;
+              saving.current = true;
               const f = new FormData(e.currentTarget);
-              void a.run(async () => {
-                const values = Object.fromEntries(
-                  cols
-                    .filter(
-                      (c) =>
-                        !row.id ||
-                        f.get(c.name) !== inputValue(row.data[c.name], c.kind),
-                    )
-                    .map((c) => {
-                      const v = String(f.get(c.name) ?? "");
-                      return [
-                        c.name,
-                        v === "" ? null : c.kind === "text" ? v : JSON.parse(v),
-                      ];
-                    }),
-                );
-                await api(
-                  path + "/records" + (row.id ? "/" + row.id : ""),
-                  row.id ? "PATCH" : "POST",
-                  row.id
-                    ? { data: values, expected: row.data }
-                    : { data: values },
-                );
-                close();
-              }, "Record saved");
+              void a
+                .run(async () => {
+                  const values = Object.fromEntries(
+                    cols
+                      .filter(
+                        (c) =>
+                          !row.id ||
+                          f.get(c.name) !==
+                            inputValue(row.data[c.name], c.kind),
+                      )
+                      .map((c) => {
+                        const v = String(f.get(c.name) ?? "");
+                        return [
+                          c.name,
+                          v === ""
+                            ? null
+                            : c.kind === "text"
+                              ? v
+                              : JSON.parse(v),
+                        ];
+                      }),
+                  );
+                  try {
+                    await api(
+                      path + "/records" + (row.id ? "/" + row.id : ""),
+                      row.id ? "PATCH" : "POST",
+                      row.id
+                        ? { data: values, expected: latest?.data ?? row.data }
+                        : { data: values },
+                    );
+                  } catch (error) {
+                    if (error instanceof ApiError && error.status === 409)
+                      setLatest(await api(path + "/records/" + row.id));
+                    throw error;
+                  }
+                  close();
+                }, "Record saved")
+                .finally(() => {
+                  saving.current = false;
+                });
             }}
           >
             {cols.map((c) => (
@@ -393,6 +428,13 @@ export default function RecordGrid({
               Cancel
             </button>
           </form>
+          {latest && (
+            <section>
+              <h3>Latest saved values</h3>
+              <pre>{JSON.stringify(latest.data, null, 2)}</pre>
+              <p>Saving again applies your changed fields to these values.</p>
+            </section>
+          )}
           {a.feedback}
           {row.id && (
             <ActionForm

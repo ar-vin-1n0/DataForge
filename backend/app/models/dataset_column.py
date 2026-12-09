@@ -10,4 +10,5 @@ class DatasetColumn(SQLModel, table=True):
     __table_args__ = (UniqueConstraint("dataset_id", "name"),)
     dataset_id: UUID = Field(foreign_key="datasets.id", ondelete="CASCADE", index=True)
     name: str = Field(max_length=150)
+    is_identifier: bool = Field(default=False)
     kind: str = Field(max_length=16)

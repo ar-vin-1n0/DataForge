@@ -173,11 +173,22 @@ async def inspect_run(
             ),
             None,
         )
+    prefix = f"Input dataset for {step}: "
+    affected = run.outputs.get(step, {}).get("dataset_id") or next(
+        (
+            event.message.removeprefix(prefix)
+            for event in events
+            if event.message.startswith(prefix)
+        ),
+        None,
+    )
     error = next((e.message for e in events if e.message.startswith("Failed (")), None)
     return {
         **pipelines.run_info(run, job),
+        "pipeline_id": run.pipeline_id,
         "definition": job.payload["definition"],
         "attention_step": step,
+        "affected_dataset_id": affected,
         "error": error,
     }
 

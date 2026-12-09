@@ -977,7 +977,7 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             upload = await self.client.post(
                 root + "/uploads",
                 headers=admin_auth,
-                data={"name": f"Catalogue {count}"},
+                data={"name": f"Catalogue {count}", "identifier": "product_id"},
                 files={
                     "file": (
                         "Western-region_supplier-price-list_December-2026.csv",
@@ -1048,6 +1048,21 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             ).json()
             row = next(r for r in snapshot["records"] if r["id"] == mouse["id"])
             self.assertEqual(row["data"]["price"], price)
+
+        issued = await self.client.post(
+            catalogue + "/api-keys",
+            headers=admin_auth,
+            json={"name": "Sales", "scopes": ["records:read"]},
+        )
+        published = await self.client.get(
+            f"/api/v1/published/datasets/{catalogue.split('/')[-1]}/records?limit=100",
+            headers={"X-API-Key": issued.json()["key"]},
+        )
+        self.assertEqual(published.json()["version"], 2)
+        self.assertEqual(
+            next(r["data"]["price"] for r in published.json()["records"] if r["id"] == mouse["id"]),
+            550,
+        )
 
     async def test_review_to_external_integration(self):
         import csv
@@ -1271,6 +1286,12 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             {"quality.invalid", "pipeline.blocked", "job.succeeded"} <= {n["kind"] for n in alerts}
         )
+        alert = next(n for n in alerts if n["kind"] == "pipeline.blocked")
+        inspected = await self.client.get(api + "/runs/" + alert["resource_id"])
+        self.assertEqual(inspected.status_code, 200, inspected.text)
+        self.assertEqual(inspected.json()["attention_step"], "check")
+        self.assertEqual(inspected.json()["affected_dataset_id"], ds)
+        self.assertEqual(inspected.json()["pipeline_id"], pid)
         read = await self.client.post(root + "/notifications/" + alerts[0]["id"] + "/read")
         self.assertTrue(read.json()["is_read"])
         nodes[1]["operation"]["stop_on_invalid"] = False
