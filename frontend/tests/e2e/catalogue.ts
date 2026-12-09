@@ -1,4 +1,4 @@
-import {expect,type Page} from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 export async function catalogue(
   page: Page,
   count: number,
@@ -35,7 +35,8 @@ export async function catalogue(
     if (p === "/auth/refresh") data = { access_token: "fixture" };
     else if (p === "/auth/me")
       data = { id: role, email: role + "@example.test", username: role };
-    else if (p === "/users/me/preferences") data = { theme: release ? "dark" : "light" };
+    else if (p === "/users/me/preferences")
+      data = { theme: release ? "dark" : "light" };
     else if (p === "/workspaces")
       data = [
         { id: "supplier", name: "Supplier operations" },
@@ -48,7 +49,13 @@ export async function catalogue(
         ...(role === "admin" ? ["dataset:publish"] : []),
       ];
     else if (p.endsWith("/datasets/catalogue"))
-      data = { id: "catalogue", name: release ? "Supplier catalogue — "+"International-wholesale-prices-".repeat(5) : "Supplier catalogue" };
+      data = {
+        id: "catalogue",
+        name: release
+          ? "Supplier catalogue — " +
+            "International-wholesale-prices-".repeat(5)
+          : "Supplier catalogue",
+      };
     else if (p.endsWith("/statistics"))
       data = { records: count, columns: names.length };
     else if (p.endsWith("/columns"))
@@ -57,10 +64,43 @@ export async function catalogue(
         name,
         kind: name === "price" ? "integer" : "text",
       }));
-    else if(release && p.endsWith("/reviews")) data=[{id:"review1",requested_by:"editor",status:"pending"}];
-    else if(release && p.endsWith("/reviews/review1")) data={id:"review1",requested_by:"editor",status:"pending",columns:{price:"integer"},records:[{id:"r0",data:{...rows[0].data,price:550}}]};
-    else if(release && p.endsWith("/versions/1")) data={id:"v1",version:1,columns:{price:"integer"},records:[rows[0]]};
-    else if(release && p.endsWith("/pipelines/runs/run1")) data={definition:{name:"Supplier validation",steps:[{key:"price",operation:{kind:"validate",source:"catalogue"}}]},status:"failed",attempt:1,pipeline_id:"pipeline1",job_id:"job1",attention_step:"price",affected_dataset_id:"catalogue",error:"Price validation failed",outputs:{}};
+    else if (release && p.endsWith("/reviews"))
+      data = [{ id: "review1", requested_by: "editor", status: "pending" }];
+    else if (release && p.endsWith("/reviews/review1"))
+      data = {
+        id: "review1",
+        requested_by: "editor",
+        status: "pending",
+        columns: { price: "integer" },
+        records: [{ id: "r0", data: { ...rows[0].data, price: 550 } }],
+      };
+    else if (release && p.endsWith("/versions/1"))
+      data = {
+        id: "v1",
+        version: 1,
+        columns: { price: "integer" },
+        records: [rows[0]],
+      };
+    else if (release && p.endsWith("/pipelines/runs/run1"))
+      data = {
+        definition: {
+          name: "Supplier validation",
+          steps: [
+            {
+              key: "price",
+              operation: { kind: "validate", source: "catalogue" },
+            },
+          ],
+        },
+        status: "failed",
+        attempt: 1,
+        pipeline_id: "pipeline1",
+        job_id: "job1",
+        attention_step: "price",
+        affected_dataset_id: "catalogue",
+        error: "Price validation failed",
+        outputs: {},
+      };
     else if (p.endsWith("/state")) data = { state: "draft", latest_version: 1 };
     else if (p.endsWith("/records")) {
       const offset = Number(url.searchParams.get("offset")),

@@ -108,9 +108,17 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await expect(
     page.getByRole("heading", { name: "inventory", exact: true }),
   ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "inventory", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Edit", exact: true }).last().click();
   await page.getByLabel("stock", { exact: true }).fill("5");
   await page.getByRole("button", { name: "Save record" }).click();
+  await expect(
+    page.getByRole("cell", { name: "5", exact: true }),
+  ).toBeVisible();
+  await page.reload();
   await expect(
     page.getByRole("cell", { name: "5", exact: true }),
   ).toBeVisible();
@@ -121,6 +129,10 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await stock.getByText("Edit column", { exact: true }).click();
   await stock.getByLabel("Column name", { exact: true }).fill("quantity");
   await stock.getByRole("button", { name: "Save column" }).click();
+  await expect(
+    page.getByRole("cell", { name: "quantity", exact: true }),
+  ).toBeVisible();
+  await page.reload();
   await expect(
     page.getByRole("cell", { name: "quantity", exact: true }),
   ).toBeVisible();
@@ -138,6 +150,10 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
     .getByRole("button", { name: "Create transformed dataset" })
     .click();
   await page.getByRole("link", { name: "Open transformed dataset" }).click();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "inventory cleaned", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "History", exact: true }).click();
   await page.getByRole("button", { name: "Publish draft" }).click();
   await page
@@ -156,8 +172,17 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
     .selectOption({ label: "inventory cleaned" });
   await page.getByLabel("Workflow", { exact: true }).selectOption("validate");
   await page.getByRole("button", { name: "Save pipeline" }).click();
+  await expect(
+    page.getByRole("button", { name: "Run pipeline" }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Run pipeline" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Run pipeline" }).click();
   await page.getByRole("button", { name: "Set weekly schedule" }).click();
+  await expect(page.getByText("Monday at 09:00 UTC")).toBeVisible();
+  await page.reload();
   await expect(page.getByText("Monday at 09:00 UTC")).toBeVisible();
   await page
     .getByRole("navigation")
@@ -178,6 +203,8 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await page.getByLabel("Theme", { exact: true }).selectOption("dark");
   await page.getByRole("button", { name: "Save preferences" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(page.getByLabel("Theme", { exact: true })).toBeVisible();
   await page.getByLabel("Account menu").click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(
@@ -441,8 +468,13 @@ test("supplier editor submits a price and a separate admin reviews its live diff
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByLabel("price", { exact: true }).fill("550");
   await page.getByRole("button", { name: "Save record" }).click();
-  await expect(page.getByRole("cell",{name:"550",exact:true})).toBeVisible();
-  await page.reload();await expect(page.getByRole("cell",{name:"550",exact:true})).toBeVisible();
+  await expect(
+    page.getByRole("cell", { name: "550", exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("cell", { name: "550", exact: true }),
+  ).toBeVisible();
   await page
     .getByRole("button", { name: "Submit for review", exact: true })
     .click();
@@ -474,25 +506,79 @@ test("supplier editor submits a price and a separate admin reviews its live diff
         /Live version 2 · Draft matches live · Review approved/,
       ),
     ).toBeVisible();
-    await manager.reload();await expect(manager.getByText(/Live version 2 · Draft matches live/)).toBeVisible();
-    await page.getByRole("button",{name:"History",exact:true}).click();
-    await page.getByRole("row").filter({has:page.getByRole("cell",{name:"1",exact:true})}).getByRole("button",{name:"Restore to draft"}).click();
+    await manager.reload();
+    await expect(
+      manager.getByText(/Live version 2 · Draft matches live/),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await page
+      .getByRole("row")
+      .filter({ has: page.getByRole("cell", { name: "1", exact: true }) })
+      .getByRole("button", { name: "Restore to draft" })
+      .click();
     await expect(page.getByText(/Draft restored/)).toBeVisible();
-    await page.reload();await expect(page.getByText(/Live version 2 · Draft changes/)).toBeVisible();
-    await page.getByRole("button",{name:"Submit for review",exact:true}).click();await expect(page.getByText(/Review pending/)).toBeVisible();
-    await page.reload();await expect(page.getByRole("button",{name:/Awaiting review/})).toBeVisible();
-    await manager.goto(url);await manager.getByRole("button",{name:"Review submission"}).click();
-    await manager.getByRole("button",{name:"Submit decision"}).click();
-    await expect(manager.getByText(/Live version 3 · Draft matches live/)).toBeVisible();
-    await manager.reload();await expect(manager.getByText(/Live version 3 · Draft matches live/)).toBeVisible();
-    const version=await request.get(ds+"/versions/3",{headers:owner.headers});expect((await version.json()).records[0].data.price).toBe(500);
-    const rule=await request.post(ds+"/validation/rules",{headers:owner.headers,data:{kind:"min",column:"price",value:600}});expect(rule.ok()).toBeTruthy();
-    const pipeline=await request.post(root+"/pipelines",{headers:owner.headers,data:{name:"Supplier price gate",steps:[{key:"input",operation:{kind:"dataset",dataset_id:id}},{key:"check",operation:{kind:"validate",source:"input",stop_on_invalid:true}}]}});
+    await page.reload();
+    await expect(
+      page.getByText(/Live version 2 · Draft changes/),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Submit for review", exact: true })
+      .click();
+    await expect(page.getByText(/Review pending/)).toBeVisible();
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: /Awaiting review/ }),
+    ).toBeVisible();
+    await manager.goto(url);
+    await manager.getByRole("button", { name: "Review submission" }).click();
+    await manager.getByRole("button", { name: "Submit decision" }).click();
+    await expect(
+      manager.getByText(/Live version 3 · Draft matches live/),
+    ).toBeVisible();
+    await manager.reload();
+    await expect(
+      manager.getByText(/Live version 3 · Draft matches live/),
+    ).toBeVisible();
+    const version = await request.get(ds + "/versions/3", {
+      headers: owner.headers,
+    });
+    expect((await version.json()).records[0].data.price).toBe(500);
+    const rule = await request.post(ds + "/validation/rules", {
+      headers: owner.headers,
+      data: { kind: "min", column: "price", value: 600 },
+    });
+    expect(rule.ok()).toBeTruthy();
+    const pipeline = await request.post(root + "/pipelines", {
+      headers: owner.headers,
+      data: {
+        name: "Supplier price gate",
+        steps: [
+          { key: "input", operation: { kind: "dataset", dataset_id: id } },
+          {
+            key: "check",
+            operation: {
+              kind: "validate",
+              source: "input",
+              stop_on_invalid: true,
+            },
+          },
+        ],
+      },
+    });
     expect(pipeline.ok()).toBeTruthy();
-    const run=await request.post(root+"/pipelines/"+(await pipeline.json()).id+"/runs",{headers:owner.headers});expect(run.status()).toBe(202);
-    await manager.goto("/w/"+wid+"/jobs?run="+(await run.json()).id);
-    await expect(manager.getByText(/Step requiring attention: check/)).toBeVisible({timeout:30000});
-    await manager.reload();await expect(manager.getByRole("link",{name:"Inspect affected dataset"})).toHaveAttribute("href",new RegExp(id));
+    const run = await request.post(
+      root + "/pipelines/" + (await pipeline.json()).id + "/runs",
+      { headers: owner.headers },
+    );
+    expect(run.status()).toBe(202);
+    await manager.goto("/w/" + wid + "/jobs?run=" + (await run.json()).id);
+    await expect(
+      manager.getByText(/Step requiring attention: check/),
+    ).toBeVisible({ timeout: 30000 });
+    await manager.reload();
+    await expect(
+      manager.getByRole("link", { name: "Inspect affected dataset" }),
+    ).toHaveAttribute("href", new RegExp(id));
   } finally {
     await admin.close();
   }

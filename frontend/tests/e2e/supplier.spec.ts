@@ -4,7 +4,7 @@ import { test, expect, type Page } from "@playwright/test";
 
 test.use({ actionTimeout: 10000 });
 
-import {catalogue} from "./catalogue";
+import { catalogue } from "./catalogue";
 const btn = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 for (const n of [0, 24, 25, 26, 50])
@@ -194,5 +194,46 @@ test("conflicting save retains the edited value and retries against the inspecte
   await expect(page.getByRole("region", { name: "Record editor" })).toHaveCount(
     0,
   );
+  expect(writes).toBe(2);
+});
+
+test("loading, repeated submission and recovery preserve the typed price", async ({
+  page,
+}) => {
+  await catalogue(page, 1);
+  let release!: () => void;
+  const loaded = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/catalogue/columns", async (route) => {
+    await loaded;
+    await route.fallback();
+  });
+  await page.reload();
+  await expect(page.getByText("Loading…").first()).toBeVisible();
+  release();
+  await btn(page, "Edit").click();
+  const price = page.getByLabel("price", { exact: true });
+  await price.fill("525");
+  let finish!: () => void,
+    writes = 0;
+  const pending = new Promise<void>((resolve) => (finish = resolve));
+  await page.route("**/records/r0", async (route) => {
+    writes++;
+    if (writes === 1) {
+      await pending;
+      await route.fulfill({ status: 503, json: { detail: "Try again" } });
+    } else await route.fallback();
+  });
+  const save = btn(page, "Save record");
+  await save.click();
+  await expect(save).toBeDisabled();
+  await save.evaluate((button) => button.closest("form")!.requestSubmit());
+  finish();
+  await expect(page.getByText("Try again")).toBeVisible();
+  expect(writes).toBe(1);
+  await expect(price).toHaveValue("525");
+  await save.click();
+  await expect(
+    page.getByRole("cell", { name: "525", exact: true }),
+  ).toBeVisible();
   expect(writes).toBe(2);
 });
