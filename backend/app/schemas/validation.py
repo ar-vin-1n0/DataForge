@@ -56,6 +56,10 @@ class Issue(BaseModel):
     rule_id: UUID | None = None
 
 
+class IssueFacet(Issue):
+    rows: int
+
+
 class InvalidRecord(BaseModel):
     record_id: UUID
     data: dict

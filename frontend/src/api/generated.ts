@@ -1377,6 +1377,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}/validation/reports/{report_id}/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Issue Facets */
+        get: operations["issue_facets_api_v1_workspaces__workspace_id__datasets__dataset_id__validation_reports__report_id__facets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}/validation/reports/{report_id}/invalid-records": {
         parameters: {
             query?: never;
@@ -1906,6 +1923,23 @@ export interface paths {
         put?: never;
         /** Create */
         post: operations["create_api_v1_workspaces__workspace_id__pipelines_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/pipelines/runs/{reference}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect Run */
+        get: operations["inspect_run_api_v1_workspaces__workspace_id__pipelines_runs__reference__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2702,6 +2736,17 @@ export interface components {
             /** Rule Id */
             rule_id?: string | null;
         };
+        /** IssueFacet */
+        IssueFacet: {
+            /** Code */
+            code: string;
+            /** Column */
+            column?: string | null;
+            /** Rows */
+            rows: number;
+            /** Rule Id */
+            rule_id?: string | null;
+        };
         /** JobResponse */
         JobResponse: {
             /** Attempt */
@@ -3405,6 +3450,39 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /** RunDetail */
+        RunDetail: {
+            /** Attempt */
+            attempt: number;
+            /** Attention Step */
+            attention_step: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            definition: components["schemas"]["Definition"];
+            /** Error */
+            error: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Outputs */
+            outputs: {
+                [key: string]: unknown;
+            };
+            /** Status */
+            status: string;
+            /** Trigger */
+            trigger: string;
         };
         /** RunInfo */
         RunInfo: {
@@ -6531,6 +6609,12 @@ export interface operations {
                 q?: string | null;
                 sort?: string | null;
                 descending?: boolean;
+                report_id?: string | null;
+                issue?: string | null;
+                issue_column?: string | null;
+                rule_id?: string | null;
+                field?: string | null;
+                equals?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -7368,6 +7452,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_facets_api_v1_workspaces__workspace_id__datasets__dataset_id__validation_reports__report_id__facets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dataset_id: string;
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueFacet"][];
                 };
             };
             /** @description Validation Error */
@@ -8689,6 +8806,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PipelineInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_run_api_v1_workspaces__workspace_id__pipelines_runs__reference__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                reference: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
                 };
             };
             /** @description Validation Error */

@@ -1,22 +1,38 @@
 import { useState } from "react";
 import { api } from "../../api/client";
-import { Field, Panel, Collection, useAction } from "../../components/ui";
+import {
+  Field,
+  Panel,
+  Collection,
+  useAction,
+  useData,
+  ErrorText,
+} from "../../components/ui";
 import ActionForm, { type Input } from "../../components/ActionForm";
 export default function Quality({
   path,
   columns,
   edit,
   clean,
+  filter,
 }: {
   path: string;
   columns: string[];
   edit: boolean;
   clean: () => void;
+  filter: (
+    id: string,
+    facet: { code: string; column?: string; rule_id?: string },
+  ) => void;
 }) {
   const [kind, k] = useState("required"),
     [report, set] = useState<any>();
   const a = useAction(),
     base = path + "/validation";
+  const facets = useData<any[]>(
+    base + "/reports/" + report?.id + "/facets",
+    !!report,
+  );
   const fields: Input[] = [
     { key: "column", label: "Column", options: columns },
   ];
@@ -55,6 +71,16 @@ export default function Quality({
             <h3>
               {report.invalid} invalid of {report.total} records
             </h3>
+            <ErrorText error={facets.error} />
+            {facets.data?.map((facet) => (
+              <button
+                key={JSON.stringify(facet)}
+                onClick={() => filter(report.id, facet)}
+              >
+                {facet.code} {facet.column} · {facet.rows}{" "}
+                {facet.rows === 1 ? "row" : "rows"}
+              </button>
+            ))}
             {report.counts?.duplicate && edit ? (
               <button onClick={clean}>Preview duplicate removal →</button>
             ) : null}

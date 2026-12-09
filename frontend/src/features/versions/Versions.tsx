@@ -12,11 +12,9 @@ import ActionForm from "../../components/ActionForm";
 export default function Versions({
   path,
   edit,
-  publish,
 }: {
   path: string;
   edit: boolean;
-  publish: boolean;
 }) {
   const lineage = useData<any[]>(path + "/lineage");
   const a = useAction(),
@@ -24,13 +22,6 @@ export default function Versions({
   return (
     <>
       <Panel title="Published versions">
-        {publish && (
-          <ActionForm
-            label="Publish draft"
-            confirm="Publish the current draft as a new version?"
-            submit={() => api(path + "/versions", "POST")}
-          />
-        )}
         <Collection
           path={path + "/versions"}
           fields={["version", "created_at"]}

@@ -951,6 +951,104 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status["status"], "succeeded")
             self.assertEqual((await self.client.delete(base + "/" + cid)).status_code, 204)
 
+    async def test_supplier_catalogue_review(self):
+        from app.services.memberships import grant_workspace_membership
+
+        admin = await self.register()
+        editor = await self.register("editor")
+        viewer = await self.register("viewer")
+        admin_auth = await self.login(self.client)
+        edit_auth = await self.login(await self.device(), "editor")
+        read_auth = await self.login(await self.device(), "viewer")
+        async with self.sessions.begin() as db:
+            org = await create_organization(db, admin, "Supplier", self.key)
+            self.org_ids.append(org.id)
+            ws = await create_workspace(db, admin, org.id, "Catalogue", "catalogue")
+            for user, role in [(editor, WorkspaceRole.EDITOR), (viewer, WorkspaceRole.VIEWER)]:
+                await grant_organization_membership(
+                    db, admin, org.id, user, OrganizationRole.MEMBER
+                )
+                await grant_workspace_membership(db, admin, ws.id, user, role)
+
+        root = f"/api/v1/workspaces/{ws.id}/datasets"
+        for count in (25, 50):
+            rows = ["product_id,product,price", "00123,Mouse,500", "00124,Cable,"]
+            rows.extend(f"{125 + i:05d},Accessory {i},100" for i in range(count - 2))
+            upload = await self.client.post(
+                root + "/uploads",
+                headers=admin_auth,
+                data={"name": f"Catalogue {count}"},
+                files={
+                    "file": (
+                        "Western-region_supplier-price-list_December-2026.csv",
+                        "\n".join(rows).encode(),
+                    )
+                },
+            )
+            self.assertIn(upload.status_code, (200, 201), upload.text)
+            ds = root + "/" + upload.json()["dataset_id"]
+            records = (await self.client.get(ds + "/records?limit=100", headers=read_auth)).json()
+            self.assertEqual(len(records), count)
+            if count == 25:
+                catalogue = ds
+                mouse = next(row for row in records if row["data"]["product_id"] == "00123")
+
+        self.assertEqual(
+            (await self.client.post(catalogue + "/versions", headers=admin_auth)).status_code, 201
+        )
+        report = (
+            await self.client.post(catalogue + "/validation/reports", headers=edit_auth)
+        ).json()
+        self.assertEqual(report["invalid"], 1)
+        facets = await self.client.get(
+            f"{catalogue}/validation/reports/{report['id']}/facets", headers=read_auth
+        )
+        self.assertEqual(
+            facets.json(), [{"code": "missing", "column": "price", "rule_id": None, "rows": 1}]
+        )
+        invalid = await self.client.get(
+            catalogue + "/records",
+            params={"report_id": report["id"], "issue": "missing"},
+            headers=read_auth,
+        )
+        self.assertEqual([r["data"]["product_id"] for r in invalid.json()], ["00124"])
+        filtered = await self.client.get(
+            catalogue + "/records",
+            params={"field": "product_id", "equals": "00123"},
+            headers=read_auth,
+        )
+        self.assertEqual(filtered.json(), [mouse])
+        patch = {"data": {"price": 550}, "expected": mouse["data"]}
+        row_url = catalogue + "/records/" + mouse["id"]
+        self.assertEqual(
+            (await self.client.patch(row_url, headers=read_auth, json=patch)).status_code, 403
+        )
+        self.assertEqual(
+            (await self.client.patch(row_url, headers=edit_auth, json=patch)).status_code, 200
+        )
+        reviews = catalogue + "/reviews"
+        own = (await self.client.post(reviews, headers=admin_auth)).json()
+        decision = {"decision": "approve"}
+        rejected = await self.client.post(
+            reviews + "/" + own["id"] + "/decision", headers=admin_auth, json=decision
+        )
+        self.assertEqual(rejected.status_code, 403)
+        submitted = await self.client.post(reviews, headers=edit_auth)
+        self.assertEqual(submitted.status_code, 201)
+        self.assertEqual(
+            (await self.client.post(catalogue + "/versions", headers=admin_auth)).status_code, 409
+        )
+        approved = await self.client.post(
+            reviews + "/" + submitted.json()["id"] + "/decision", headers=admin_auth, json=decision
+        )
+        self.assertEqual(approved.json()["version"], 2)
+        for version, price in [(1, 500), (2, 550)]:
+            snapshot = (
+                await self.client.get(f"{catalogue}/versions/{version}", headers=read_auth)
+            ).json()
+            row = next(r for r in snapshot["records"] if r["id"] == mouse["id"])
+            self.assertEqual(row["data"]["price"], price)
+
     async def test_review_to_external_integration(self):
         import csv
         import hmac

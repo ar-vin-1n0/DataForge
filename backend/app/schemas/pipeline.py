@@ -93,5 +93,11 @@ class RunInfo(BaseModel):
     outputs: dict
 
 
+class RunDetail(RunInfo):
+    definition: Definition
+    attention_step: str | None
+    error: str | None
+
+
 class ScheduleInfo(Weekly):
     due_at: datetime

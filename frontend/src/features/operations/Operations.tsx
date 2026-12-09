@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useStudio } from "../../app/context";
 import { api } from "../../api/client";
 import {
@@ -23,13 +23,21 @@ export default function Operations({
   title: string;
 }) {
   const { ws, root, can } = useStudio(),
-    [selected, set] = useState(""),
+    [params, setParams] = useSearchParams(),
     [unread, filter] = useState(false);
   const a = useAction(),
     stats = useData<Record<string, number>>(
       root + "/statistics",
       page === "monitoring" && can("workspace:update"),
     );
+  const selected = params.get("job"),
+    reference = params.get("run");
+  const run = useData(
+    root + "/pipelines/runs/" + reference,
+    page === "jobs" && !!reference,
+    true,
+  );
+  const job = run.data?.job_id ?? selected;
   const base = "/w/" + ws.id;
   return (
     <>
@@ -37,6 +45,44 @@ export default function Operations({
       <h1>{title}</h1>
       {page === "jobs" ? (
         <>
+          {reference && (
+            <Panel title="Run detail">
+              <ErrorText error={run.error} />
+              {run.data && (
+                <>
+                  <p>
+                    {run.data.definition.name} · {run.data.status} · Attempt{" "}
+                    {run.data.attempt}
+                  </p>
+                  {run.data.error && <p role="alert">{run.data.error}</p>}
+                  {run.data.definition.steps.map((step: any) => (
+                    <details
+                      key={step.key}
+                      open={step.key === run.data.attention_step}
+                    >
+                      <summary>
+                        {step.key} ·{" "}
+                        {run.data.outputs[step.key]?.status ||
+                          (step.key === run.data.attention_step
+                            ? "failed"
+                            : "No recorded output")}
+                      </summary>
+                      <h3>Input and settings</h3>
+                      <pre>{JSON.stringify(step.operation, null, 2)}</pre>
+                      <h3>Output</h3>
+                      <pre>
+                        {JSON.stringify(
+                          run.data.outputs[step.key] ?? null,
+                          null,
+                          2,
+                        )}
+                      </pre>
+                    </details>
+                  ))}
+                </>
+              )}
+            </Panel>
+          )}
           <Panel title="Execution history">
             <Collection
               path={root + "/jobs"}
@@ -44,7 +90,15 @@ export default function Operations({
               fields={["kind", "status", "progress", "attempt", "created_at"]}
               action={(r) => (
                 <div className="row">
-                  <button onClick={() => set(r.id)}>Logs</button>
+                  <button
+                    onClick={() =>
+                      setParams(
+                        r.kind === "pipeline" ? { run: r.id } : { job: r.id },
+                      )
+                    }
+                  >
+                    Logs
+                  </button>
                   {r.status === "succeeded" &&
                     r.result_id &&
                     ["file", "connector"].includes(r.kind) && (
@@ -68,11 +122,11 @@ export default function Operations({
               )}
             />
           </Panel>
-          {selected && (
+          {job && (
             <Panel title="Execution log">
               <Collection
-                key={selected}
-                path={root + "/jobs/" + selected + "/logs"}
+                key={job}
+                path={root + "/jobs/" + job + "/logs"}
                 poll
                 fields={["created_at", "attempt", "message"]}
               />
@@ -100,21 +154,32 @@ export default function Operations({
             poll
             path={root + "/notifications?unread=" + unread}
             fields={["kind", "message", "created_at", "is_read"]}
-            action={(r) =>
-              !r.is_read && (
-                <button
-                  onClick={() =>
-                    a.run(
-                      () =>
-                        api(root + "/notifications/" + r.id + "/read", "POST"),
-                      "Marked as read",
-                    )
-                  }
-                >
-                  Mark read
-                </button>
-              )
-            }
+            action={(r) => (
+              <>
+                {" "}
+                {r.kind.startsWith("pipeline.") && (
+                  <Link to={base + "/jobs?run=" + r.resource_id}>
+                    Inspect run
+                  </Link>
+                )}
+                {!r.is_read && (
+                  <button
+                    onClick={() =>
+                      a.run(
+                        () =>
+                          api(
+                            root + "/notifications/" + r.id + "/read",
+                            "POST",
+                          ),
+                        "Marked as read",
+                      )
+                    }
+                  >
+                    Mark read
+                  </button>
+                )}
+              </>
+            )}
           />
         </Panel>
       ) : page === "monitoring" ? (

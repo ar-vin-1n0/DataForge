@@ -1,3 +1,4 @@
+import { useState } from "react";
 import LibraryTools from "./LibraryTools";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useStudio } from "../../app/context";
@@ -20,16 +21,20 @@ import Publication from "../publications/Publication";
 import ActionForm from "../../components/ActionForm";
 export default function DatasetPage() {
   const { id } = useParams(),
-    { root, ws, can } = useStudio();
+    { root, ws, can, user } = useStudio();
   const path = root + "/datasets/" + id,
     [params, set] = useSearchParams(),
     tab = params.get("tab") || "Records";
+  const state = useData(path + "/state"),
+    reviews = useData<any[]>(path + "/reviews?limit=1"),
+    latest = reviews.data?.[0];
   const ds = useData(path),
     cols = useData<any[]>(path + "/columns"),
     counts = useData(path + "/statistics");
   const a = useAction(),
     edit = can("dataset:update"),
     publish = can("dataset:publish");
+  const [recordDirty, setRecordDirty] = useState(false);
   if (ds.error || cols.error)
     return <ErrorText error={ds.error || cols.error} />;
   if (!ds.data || !cols.data) return <Busy />;
@@ -44,11 +49,70 @@ export default function DatasetPage() {
         {counts.data?.records ?? "…"} records · {counts.data?.columns ?? "…"}{" "}
         columns
       </p>
+      {state.data && (
+        <p>
+          {state.data.latest_version
+            ? "Live version " + state.data.latest_version
+            : "Never published"}{" "}
+          ·{" "}
+          {state.data.state === "draft"
+            ? "Draft changes"
+            : "Draft matches live"}
+          {latest && " · Review " + latest.status}
+        </p>
+      )}
+      <ErrorText error={state.error || reviews.error} />
+      {state.data &&
+        reviews.data &&
+        (latest?.status === "pending" &&
+        publish &&
+        latest.requested_by !== user.id ? (
+          <button
+            className="primary"
+            onClick={() => set({ tab: "Publishing", review: latest.id })}
+          >
+            Review submission
+          </button>
+        ) : (
+          state.data.state === "draft" &&
+          edit && (
+            <button
+              className="primary"
+              disabled={a.busy || recordDirty}
+              title={
+                recordDirty
+                  ? "Save or discard your record edit first"
+                  : undefined
+              }
+              onClick={() => {
+                const direct = publish && !latest;
+                if (
+                  confirm(
+                    direct
+                      ? "Publish the current draft as a new version?"
+                      : "Send this draft for approval?",
+                  )
+                )
+                  void a.run(
+                    () =>
+                      api(path + (direct ? "/versions" : "/reviews"), "POST"),
+                    direct ? "Published" : "Submitted for review",
+                  );
+              }}
+            >
+              {publish && !latest
+                ? "Publish draft"
+                : latest?.status === "pending"
+                  ? "Resubmit for review"
+                  : "Submit for review"}
+            </button>
+          )
+        ))}
       <LibraryTools path={path} name={ds.data.name} />
       <div className="tabs">
         {[
           "Records",
-          "Schema",
+
           "Quality",
           ...(edit ? ["Transform"] : []),
           "Versions",
@@ -56,16 +120,78 @@ export default function DatasetPage() {
         ].map((t) => (
           <button
             key={t}
-            aria-pressed={t === tab}
+            aria-pressed={t === tab || (t === "Records" && tab === "Schema")}
             onClick={() => set({ tab: t })}
           >
-            {t}
+            {(
+              {
+                Records: "Data",
+                Versions: "History",
+                Publishing: "Publish & connect",
+              } as Record<string, string>
+            )[t] || t}
           </button>
         ))}
       </div>
+      {["Schema", "Records"].includes(tab) && (
+        <div className="tabs">
+          <button
+            aria-pressed={tab === "Records"}
+            onClick={() => set({ tab: "Records" })}
+          >
+            Records
+          </button>
+          <button
+            aria-pressed={tab === "Schema"}
+            onClick={() => set({ tab: "Schema" })}
+          >
+            Columns
+          </button>
+        </div>
+      )}
       {tab === "Records" ? (
         <Panel title="Draft records">
-          <RecordGrid key={path} path={path} cols={cols.data} edit={edit} />
+          {params.has("report") && (
+            <p>
+              Filtered by {params.get("issue")} {params.get("issue_column")}{" "}
+              <button onClick={() => set({ tab: "Records" })}>
+                Clear filter
+              </button>
+              {edit && (
+                <button
+                  onClick={() =>
+                    a.run(async () => {
+                      const report = await api(
+                        path + "/validation/reports",
+                        "POST",
+                      );
+                      set({
+                        ...Object.fromEntries(params),
+                        tab: "Records",
+                        report: report.id,
+                        issue: params.get("issue") || "",
+                      });
+                    }, "Check complete")
+                  }
+                >
+                  Run check again
+                </button>
+              )}
+            </p>
+          )}
+          <RecordGrid
+            onDirty={setRecordDirty}
+            report={params.get("report")}
+            facet={new URLSearchParams(
+              [...params].filter(([k]) =>
+                ["issue", "issue_column", "rule_id"].includes(k),
+              ),
+            ).toString()}
+            key={path + (params.get("report") ?? "")}
+            path={path}
+            cols={cols.data}
+            edit={edit}
+          />
         </Panel>
       ) : tab === "Schema" ? (
         <Panel title="Dataset schema">
@@ -131,6 +257,15 @@ export default function DatasetPage() {
           path={path}
           columns={names}
           edit={edit}
+          filter={(report, facet) =>
+            set({
+              tab: "Records",
+              report,
+              issue: facet.code,
+              ...(facet.column ? { issue_column: facet.column } : {}),
+              ...(facet.rule_id ? { rule_id: facet.rule_id } : {}),
+            })
+          }
           clean={() => set({ tab: "Transform" })}
         />
       ) : tab === "Transform" && edit ? (
@@ -141,9 +276,14 @@ export default function DatasetPage() {
           name={ds.data.name}
         />
       ) : tab === "Versions" ? (
-        <Versions path={path} edit={edit} publish={publish} />
+        <Versions path={path} edit={edit} />
       ) : tab === "Publishing" ? (
-        <Publication key={id} path={path} />
+        <Publication
+          key={id}
+          path={path}
+          reviewId={params.get("review")}
+          latestVersion={state.data?.latest_version}
+        />
       ) : (
         <p>View unavailable.</p>
       )}

@@ -1,7 +1,13 @@
 import { useDebounce } from "../hooks/useDebounce";
 import { useSearchShortcut } from "../hooks/useKeyboardShortcut";
-import { lazy, Suspense, useState } from "react";
-import { NavLink, Routes, Route, useNavigate } from "react-router-dom";
+import { lazy, Suspense, useState, useEffect, useRef } from "react";
+import {
+  NavLink,
+  Routes,
+  Route,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import {
   Layers3,
   PanelLeft,
@@ -32,7 +38,7 @@ const items = [
   ["datasets", "Datasets", Database],
   ["templates", "Templates", LayoutGrid],
   ["pipelines", "Pipelines", Workflow],
-  ["jobs", "Job runs", Activity],
+  ["jobs", "Runs", Activity],
   ["integrations", "Integrations", Plug],
   ["team", "Team", Users],
   ["monitoring", "Monitoring", ShieldCheck],
@@ -53,6 +59,23 @@ export default function AppShell({
     nav = useNavigate();
   const [collapsed, set] = useState(false),
     [search, q] = useState("");
+  const location = useLocation(),
+    toggle = useRef<HTMLButtonElement>(null);
+  const [drawer, showDrawer] = useState(false);
+  useEffect(() => {
+    showDrawer(false);
+  }, [location.key]);
+  useEffect(() => {
+    if (!drawer) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        showDrawer(false);
+        toggle.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [drawer]);
   useSearchShortcut();
   const query = useDebounce(search.trim());
   const results = useData<any[]>(
@@ -61,50 +84,90 @@ export default function AppShell({
   );
   const base = "/w/" + ws.id;
   return (
-    <div className={"shell " + (collapsed ? "collapsed" : "")}>
-      <aside className="sidebar">
+    <div
+      className={
+        "shell " +
+        (collapsed ? "collapsed " : "") +
+        (drawer ? "drawer-open" : "")
+      }
+    >
+      {drawer && (
+        <button
+          className="drawer-shade"
+          aria-label="Close navigation"
+          onClick={() => {
+            showDrawer(false);
+            toggle.current?.focus();
+          }}
+        />
+      )}
+      <aside id="workspace-nav" className="sidebar">
         <div className="brand">
           <Layers3 />
           <span>DataForge</span>
         </div>
-        <label className="switch">
-          <span>Workspace</span>
-          <select
-            aria-label="Active workspace"
-            value={ws.id}
-            onChange={(e) => change(e.target.value)}
-          >
-            {spaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-        </label>
         <nav>
           {items
-            .filter(([k]) => k !== "monitoring" || can("workspace:update"))
+            .filter(([k]) =>
+              ["", "datasets", "pipelines", "jobs", "integrations"].includes(k),
+            )
             .map(([k, l, I]) => (
               <NavLink title={l} key={k} end={!k} to={base + "/" + k}>
                 <I size={18} />
                 <span>{l}</span>
               </NavLink>
             ))}
+          <details>
+            <summary>Administration</summary>
+            {items
+              .filter(([k]) =>
+                [
+                  "team",
+                  "settings",
+                  "help",
+                  ...(can("workspace:update") ? ["monitoring"] : []),
+                ].includes(k),
+              )
+              .map(([k, l, I]) => (
+                <NavLink key={k} title={l} to={base + "/" + k}>
+                  <I size={18} />
+                  <span>{l}</span>
+                </NavLink>
+              ))}
+          </details>
         </nav>
-        <button className="logout" onClick={logout} title="Sign out">
-          <LogOut size={18} />
-          <span>Sign out</span>
-        </button>
       </aside>
       <div className="frame">
         <header className="top">
           <button
             aria-label="Toggle navigation"
-            onClick={() => set(!collapsed)}
+            ref={toggle}
+            aria-controls="workspace-nav"
+            onClick={() =>
+              matchMedia("(max-width:600px)").matches
+                ? showDrawer(!drawer)
+                : set(!collapsed)
+            }
           >
             <PanelLeft size={18} />
           </button>
-          <span>{ws.name}</span>
+          <label className="workspace-picker">
+            <select
+              aria-label="Active workspace"
+              value={ws.id}
+              onChange={(e) => change(e.target.value)}
+            >
+              {spaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="header-crumb">
+            {items.find(([k]) => k === location.pathname.split("/")[3])?.[1] ||
+              "Overview"}
+          </span>
           <div className="searchbox">
             <Search size={16} />
             <input
@@ -139,9 +202,29 @@ export default function AppShell({
               </div>
             )}
           </div>
-          <span className="avatar" title={user.email}>
-            {user.username.slice(0, 2).toUpperCase()}
-          </span>
+          <NavLink
+            title="Inbox"
+            aria-label="Inbox"
+            to={base + "/notifications"}
+          >
+            <Bell size={18} />
+          </NavLink>
+          <details className="account">
+            <summary
+              className="avatar"
+              aria-label="Account menu"
+              title={user.email}
+            >
+              {user.username.slice(0, 2).toUpperCase()}
+            </summary>
+            <div>
+              {user.email}{" "}
+              <button className="logout" onClick={logout} title="Sign out">
+                <LogOut size={18} />
+                <span>Sign out</span>
+              </button>
+            </div>
+          </details>
         </header>
         <main className="content">
           <Routes>

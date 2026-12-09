@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
 from sqlalchemy.orm import defer
 from sqlmodel import select
 
@@ -11,6 +12,7 @@ from app.models.validation_error import QualityReport, ValidationError
 from app.models.validation_rule import ValidationRule
 from app.schemas.validation import (
     InvalidRecord,
+    IssueFacet,
     ReportResponse,
     Rule,
     RuleResponse,
@@ -122,6 +124,33 @@ async def get_report(
 ):
     await datasets.get(db, workspace_id, dataset_id, write=False)
     return await quality_reports.get_report(db, dataset_id, report_id)
+
+
+@router.get("/validation/reports/{report_id}/facets", response_model=list[IssueFacet])
+async def issue_facets(
+    workspace_id: UUID,
+    dataset_id: UUID,
+    report_id: UUID,
+    db: DB,
+    current=Depends(workspace_access(Permission.DATASET_READ)),
+):
+    await datasets.get(db, workspace_id, dataset_id)
+    await quality_reports.get_report(db, dataset_id, report_id)
+    return (
+        (
+            await db.execute(
+                text("""
+        SELECT issue->>'code' AS code, issue->>'column' AS column,
+               issue->>'rule_id' AS rule_id, count(DISTINCT record_id) AS rows
+        FROM validation_errors CROSS JOIN LATERAL jsonb_array_elements(issues) AS issue
+        WHERE report_id = :report GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
+    """),
+                {"report": report_id},
+            )
+        )
+        .mappings()
+        .all()
+    )
 
 
 @router.get(

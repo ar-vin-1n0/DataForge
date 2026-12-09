@@ -774,3 +774,173 @@ details p {
 .react-flow__node {
   color: #222239;
 }
+
+.frame,
+.content,
+.panel,
+.scroll {
+  min-width: 0;
+}
+.content {
+  overflow-wrap: anywhere;
+}
+.scroll {
+  max-width: 100%;
+  overflow: auto;
+}
+.record-grid th,
+.record-grid td {
+  white-space: nowrap;
+}
+.record-grid tr > :first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+}
+.record-grid.selectable tr > :nth-child(2) {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+}
+.record-sheet {
+  position: fixed;
+  inset: 65px 0 0 auto;
+  width: min(25rem, 48vw);
+  margin: 0;
+  padding: 1.5rem;
+  overflow: auto;
+  background: var(--surface);
+  box-shadow: -4px 0 24px #13152d24;
+  z-index: 5;
+}
+dialog {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  max-width: min(28rem, 95vw);
+}
+dialog::backdrop {
+  background: #14152c66;
+}
+.drawer-shade {
+  display: none;
+}
+.sidebar {
+  overflow-y: auto;
+}
+@media (max-width: 600px) {
+  .shell,
+  .shell.collapsed {
+    display: block;
+  }
+  .shell .sidebar {
+    display: none;
+  }
+  .shell.drawer-open .sidebar {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(17rem, 85vw);
+    z-index: 21;
+  }
+  .shell.drawer-open .sidebar span,
+  .shell.drawer-open .switch {
+    display: block;
+  }
+  .drawer-shade {
+    display: block;
+    border: 0;
+    position: fixed;
+    inset: 0;
+    background: #14152c66;
+    width: 100%;
+    height: 100%;
+    z-index: 20;
+  }
+  .frame {
+    width: 100%;
+  }
+  .top > span:not(.avatar) {
+    display: block;
+    max-width: 30vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .searchbox,
+  .searchbox input {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .record-sheet {
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+  }
+}
+.workspace-picker {
+  min-width: 0;
+  max-width: 14rem;
+}
+.workspace-picker select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.account {
+  position: relative;
+}
+.account summary {
+  list-style: none;
+  cursor: pointer;
+}
+.account > div {
+  position: absolute;
+  z-index: 4;
+  right: 0;
+  background: var(--surface);
+  box-shadow: 0 4px 20px #12152e22;
+  padding: 1rem;
+}
+.account .logout {
+  color: var(--text);
+  margin-top: 0.5rem;
+}
+.panel pre {
+  max-width: 100%;
+  overflow: auto;
+}
+@media (max-width: 600px) {
+  .workspace-picker {
+    flex: 0 1 35%;
+  }
+  .top > .header-crumb {
+    display: none !important;
+  }
+  .searchbox {
+    flex: 1;
+  }
+  .top .results {
+    min-width: min(60vw, 250px);
+  }
+}
+
+.grid-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.grid-controls details[open] {
+  flex-basis: 100%;
+}
+.grid-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-right: 0.5rem;
+}
+.record-grid.selectable tr > :first-child {
+  position: static;
+}

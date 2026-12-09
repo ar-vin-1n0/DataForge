@@ -26,6 +26,39 @@ async function otp(request: APIRequestContext, email: string, subject: string) {
     .toMatch(/^\d+$/);
   return code;
 }
+async function account(client: APIRequestContext, mail: APIRequestContext) {
+  const username = "team" + randomUUID().replaceAll("-", "").slice(0, 12),
+    email = username + "@example.com",
+    password = "Team workflow password 42";
+  const signup = await client.post("/api/v1/auth/register", {
+    data: { username, email, password },
+  });
+  expect(signup.status()).toBe(201);
+  const verified = await client.post("/api/v1/auth/verify-email/confirm", {
+    data: {
+      challenge_id: (await signup.json()).challenge_id,
+      otp: await otp(mail, email, "DataForge code to verify your email"),
+    },
+  });
+  expect(verified.ok()).toBe(true);
+  const attempt = await client.post("/api/v1/auth/login", {
+    data: { email, password },
+  });
+  const session = await client.post("/api/v1/auth/login/confirm", {
+    data: {
+      challenge_id: (await attempt.json()).challenge_id,
+      otp: await otp(mail, email, "DataForge code to sign in"),
+    },
+  });
+  expect(session.ok()).toBe(true);
+  return {
+    email,
+    id: (await verified.json()).id,
+    headers: {
+      Authorization: "Bearer " + (await session.json()).access_token,
+    },
+  };
+}
 test("verified account imports, edits, cleans, publishes and schedules data", async ({
   page,
   request,
@@ -81,7 +114,7 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await expect(
     page.getByRole("cell", { name: "5", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await page.getByRole("button", { name: "Columns", exact: true }).click();
   const stock = page
     .getByRole("row")
     .filter({ has: page.getByRole("cell", { name: "stock", exact: true }) });
@@ -105,7 +138,7 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
     .getByRole("button", { name: "Create transformed dataset" })
     .click();
   await page.getByRole("link", { name: "Open transformed dataset" }).click();
-  await page.getByRole("button", { name: "Versions", exact: true }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
   await page.getByRole("button", { name: "Publish draft" }).click();
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "CSV", exact: true }).click();
@@ -121,19 +154,20 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await page.getByLabel("Workflow", { exact: true }).selectOption("validate");
   await page.getByRole("button", { name: "Save pipeline" }).click();
   await page.getByRole("button", { name: "Run pipeline" }).click();
-  await expect(
-    page.getByRole("cell", { name: "succeeded", exact: true }),
-  ).toBeVisible({ timeout: 30000 });
   await page.getByRole("button", { name: "Set weekly schedule" }).click();
   await expect(page.getByText("Monday at 09:00 UTC")).toBeVisible();
   await page
     .getByRole("navigation")
-    .getByRole("link", { name: "Job runs" })
+    .getByRole("link", { name: "Runs" })
     .click();
+  await expect(
+    page.getByRole("cell", { name: "succeeded", exact: true }),
+  ).toBeVisible({ timeout: 30000 });
   await page.getByRole("button", { name: "Logs", exact: true }).first().click();
   await expect(
     page.getByRole("cell", { name: "Completed", exact: true }),
   ).toBeVisible();
+  await page.getByText("Administration", { exact: true }).click();
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Settings" })
@@ -141,6 +175,7 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await page.getByLabel("Theme", { exact: true }).selectOption("dark");
   await page.getByRole("button", { name: "Save preferences" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByLabel("Account menu").click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(
     page.getByRole("heading", { name: "Welcome back" }),
@@ -194,10 +229,15 @@ test("a mobile business user recovers access, switches workspaces and imports a 
   await page
     .getByRole("button", { name: "Create workspace", exact: true })
     .click();
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page
     .getByRole("navigation")
-    .getByRole("link", { name: "Templates" })
+    .getByRole("link", { name: "Datasets" })
     .click();
+  await page
+    .getByRole("button", { name: "Create dataset", exact: true })
+    .click();
+  await page.getByRole("link", { name: "Templates" }).click();
   await page.getByLabel("Category").selectOption("Finance");
   await page.getByRole("button", { name: "Use template" }).click();
   await expect(
@@ -212,6 +252,7 @@ test("a mobile business user recovers access, switches workspaces and imports a 
     page.getByRole("heading", { name: "Travel expenses" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Add to favorites" }).click();
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Datasets" })
@@ -220,6 +261,8 @@ test("a mobile business user recovers access, switches workspaces and imports a 
   await expect(
     page.getByRole("cell", { name: "Travel expenses" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
+  await page.getByText("Administration", { exact: true }).click();
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Team" })
@@ -236,7 +279,6 @@ test("a mobile business user recovers access, switches workspaces and imports a 
   await page
     .getByRole("button", { name: "Create workspace", exact: true })
     .click();
-  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByLabel("Active workspace").selectOption({ label: "Research" });
   await expect(
     page.getByRole("heading", { name: "Workspace overview" }),
@@ -253,41 +295,8 @@ test("an invited viewer can read the shared workspace and cannot edit it", async
   page,
   request,
 }) => {
-  async function account(client: APIRequestContext) {
-    const username = "team" + randomUUID().replaceAll("-", "").slice(0, 12),
-      email = username + "@example.com",
-      password = "Team workflow password 42";
-    const signup = await client.post("/api/v1/auth/register", {
-      data: { username, email, password },
-    });
-    expect(signup.status()).toBe(201);
-    const verified = await client.post("/api/v1/auth/verify-email/confirm", {
-      data: {
-        challenge_id: (await signup.json()).challenge_id,
-        otp: await otp(request, email, "DataForge code to verify your email"),
-      },
-    });
-    expect(verified.ok()).toBe(true);
-    const attempt = await client.post("/api/v1/auth/login", {
-      data: { email, password },
-    });
-    const session = await client.post("/api/v1/auth/login/confirm", {
-      data: {
-        challenge_id: (await attempt.json()).challenge_id,
-        otp: await otp(request, email, "DataForge code to sign in"),
-      },
-    });
-    expect(session.ok()).toBe(true);
-    return {
-      email,
-      id: (await verified.json()).id,
-      headers: {
-        Authorization: "Bearer " + (await session.json()).access_token,
-      },
-    };
-  }
-  const owner = await account(request),
-    viewer = await account(page.request);
+  const owner = await account(request, request),
+    viewer = await account(page.request, request);
   const initial = await request.post("/api/v1/users/me/onboarding", {
     headers: owner.headers,
     data: {
@@ -371,4 +380,96 @@ test("an invited viewer can read the shared workspace and cannot edit it", async
       })
     ).status(),
   ).toBe(403);
+});
+
+test("supplier editor submits a price and a separate admin reviews its live diff", async ({
+  browser,
+  request,
+  page,
+  baseURL,
+}) => {
+  const owner = await account(request, request),
+    editor = await account(page.request, request);
+  const org = await request.post("/api/v1/users/me/onboarding", {
+    headers: owner.headers,
+    data: {
+      mode: "business",
+      organization: "Supplier team",
+      workspace: "Price updates",
+    },
+  });
+  const wid = (await org.json()).workspace_id,
+    root = "/api/v1/workspaces/" + wid;
+  const orgId = (
+    await (await request.get(root, { headers: owner.headers })).json()
+  ).organization_id;
+  for (const [url, role] of [
+    ["/api/v1/organizations/" + orgId + "/members", "member"],
+    [root + "/members", "editor"],
+  ]) {
+    expect(
+      (
+        await request.post(url, {
+          headers: owner.headers,
+          data: { user_id: editor.id, role },
+        })
+      ).status(),
+    ).toBe(201);
+  }
+  const uploaded = await request.post(root + "/datasets/uploads", {
+    headers: owner.headers,
+    multipart: {
+      name: "Supplier catalogue",
+      file: {
+        name: "supplier.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from("product_id,product,price\n00123,Mouse,500\n"),
+      },
+    },
+  });
+  const id = (await uploaded.json()).dataset_id,
+    ds = root + "/datasets/" + id,
+    url = "/w/" + wid + "/datasets/" + id;
+  expect(
+    (await request.post(ds + "/versions", { headers: owner.headers })).status(),
+  ).toBe(201);
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto(url);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByLabel("price", { exact: true }).fill("550");
+  await page.getByRole("button", { name: "Save record" }).click();
+  await page
+    .getByRole("button", { name: "Submit for review", exact: true })
+    .click();
+  await expect(page.getByText(/Review pending/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Review submission" }),
+  ).toHaveCount(0);
+  const admin = await browser.newContext({
+    baseURL,
+    storageState: await request.storageState(),
+  });
+  try {
+    const manager = await admin.newPage();
+    await manager.goto(url);
+    await expect(
+      manager.getByRole("button", { name: "Publish draft" }),
+    ).toHaveCount(0);
+    await manager.getByRole("button", { name: "Review submission" }).click();
+    const change = manager.getByRole("row").filter({
+      has: manager.getByRole("cell", { name: "price", exact: true }),
+    });
+    for (const value of ["00123", "500", "550"])
+      await expect(
+        change.getByRole("cell", { name: value, exact: true }),
+      ).toBeVisible();
+    await manager.getByRole("button", { name: "Submit decision" }).click();
+    await expect(
+      manager.getByText(
+        /Live version 2 · Draft matches live · Review approved/,
+      ),
+    ).toBeVisible();
+  } finally {
+    await admin.close();
+  }
 });

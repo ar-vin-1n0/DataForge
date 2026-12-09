@@ -43,7 +43,7 @@ export default function DatasetList() {
           "Favorites",
           "Recently opened",
           "Upload history",
-          ...(can("dataset:create") ? ["Import", "New dataset"] : []),
+          ...(can("dataset:create") ? ["Import", "Create dataset"] : []),
         ].map((p) => (
           <button key={p} aria-pressed={p === panel} onClick={() => set(p)}>
             {p}
@@ -87,7 +87,7 @@ export default function DatasetList() {
         ) : panel === "Upload history" ? (
           <Collection
             path={root + "/datasets/uploads"}
-            fields={["filename", "row_count", "created_at"]}
+            fields={["source", "filename", "row_count", "created_at"]}
             action={(r) => (
               <div className="row">
                 <Link to={base + "/datasets/" + r.dataset_id}>
@@ -110,18 +110,21 @@ export default function DatasetList() {
               </div>
             )}
           />
-        ) : !can("dataset:create") ? null : panel === "New dataset" ? (
-          <ActionForm
-            label="Create dataset"
-            fields={[{ key: "name", label: "Dataset name" }]}
-            submit={async (v) =>
-              nav(
-                base +
-                  "/datasets/" +
-                  (await api(root + "/datasets", "POST", v)).id,
-              )
-            }
-          />
+        ) : !can("dataset:create") ? null : panel === "Create dataset" ? (
+          <>
+            <Link to={base + "/templates"}>Templates</Link>
+            <ActionForm
+              label="Create dataset"
+              fields={[{ key: "name", label: "Dataset name" }]}
+              submit={async (v) =>
+                nav(
+                  base +
+                    "/datasets/" +
+                    (await api(root + "/datasets", "POST", v)).id,
+                )
+              }
+            />
+          </>
         ) : (
           <form
             onSubmit={(e) => {
