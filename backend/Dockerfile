@@ -11,7 +11,9 @@ RUN --mount=type=secret,id=pip_ca,target=/etc/ssl/certs/ca-certificates.crt \
 COPY app ./app
 COPY alembic.ini .
 COPY migrations ./migrations
-RUN chmod -R a+rX /srv/dataforge
+RUN mkdir -p /var/lib/celery \
+    && chown -R 10001:10001 /var/lib/celery \
+    && chmod -R a+rX /srv/dataforge
 
 USER 10001:10001
 EXPOSE 8000
