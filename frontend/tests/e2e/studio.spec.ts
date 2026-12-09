@@ -579,6 +579,45 @@ test("supplier editor submits a price and a separate admin reviews its live diff
     await expect(
       manager.getByRole("link", { name: "Inspect affected dataset" }),
     ).toHaveAttribute("href", new RegExp(id));
+    // Simulate a supplier feed being retired between design and execution.
+    const headers = owner.headers;
+    const feed = await request.post(root + "/datasets", {
+      headers,
+      data: { name: "Temporary supplier feed" },
+    });
+    expect(feed.status()).toBe(201);
+    const feedId = (await feed.json()).id;
+    const retired = await request.post(root + "/pipelines", {
+      headers,
+      data: {
+        name: "Retired feed check",
+        steps: [
+          { key: "source", operation: { kind: "dataset", dataset_id: feedId } },
+        ],
+      },
+    });
+    expect(retired.status()).toBe(201);
+    expect(
+      (
+        await request.delete(root + "/datasets/" + feedId, { headers })
+      ).status(),
+    ).toBe(204);
+    const failed = await request.post(
+      root + "/pipelines/" + (await retired.json()).id + "/runs",
+      { headers },
+    );
+    expect(failed.status()).toBe(202);
+    await manager.goto("/w/" + wid + "/jobs?run=" + (await failed.json()).id);
+    await expect(
+      manager.getByRole("alert").filter({ hasText: "Failed (404)" }),
+    ).toBeVisible({ timeout: 30000 });
+    await manager.reload();
+    await expect(
+      manager.getByText(/Step requiring attention: source/),
+    ).toBeVisible();
+    await expect(
+      manager.getByRole("button", { name: "Run pipeline again" }),
+    ).toBeVisible();
   } finally {
     await admin.close();
   }

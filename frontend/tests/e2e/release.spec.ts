@@ -81,6 +81,20 @@ for (const width of [390, 768, 1440])
             return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
           });
         expect(contrast).toBeGreaterThanOrEqual(4.5);
+        await page.keyboard.press("Tab");
+        await expect(page.locator(":focus-visible")).toHaveCount(1);
+        const firstFocus = await page
+          .locator(":focus")
+          .evaluate((el) => el.outerHTML);
+        await page.keyboard.press("Tab");
+        await expect(page.locator(":focus-visible")).toHaveCount(1);
+        expect(
+          await page.locator(":focus").evaluate((el) => el.outerHTML),
+        ).not.toBe(firstFocus);
+        await page.keyboard.press("Shift+Tab");
+        expect(
+          await page.locator(":focus").evaluate((el) => el.outerHTML),
+        ).toBe(firstFocus);
         await capture("grid");
         if (
           await page.evaluate(() => matchMedia("(max-width:600px)").matches)
