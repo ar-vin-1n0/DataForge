@@ -7,11 +7,13 @@ export default function Quality({
   columns,
   edit,
   clean,
+  filter,
 }: {
   path: string;
   columns: string[];
   edit: boolean;
   clean: () => void;
+  filter: (id: string, code: string) => void;
 }) {
   const [kind, k] = useState("required"),
     [report, set] = useState<any>();
@@ -55,6 +57,11 @@ export default function Quality({
             <h3>
               {report.invalid} invalid of {report.total} records
             </h3>
+            {Object.entries(report.counts ?? {}).map(([code, count]) => (
+              <button key={code} onClick={() => filter(report.id, code)}>
+                {code} · {String(count)} issues → View records
+              </button>
+            ))}
             {report.counts?.duplicate && edit ? (
               <button onClick={clean}>Preview duplicate removal →</button>
             ) : null}

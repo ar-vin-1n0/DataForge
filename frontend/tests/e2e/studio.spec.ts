@@ -81,7 +81,7 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await expect(
     page.getByRole("cell", { name: "5", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Schema", exact: true }).click();
+  await page.getByRole("button", { name: "Columns", exact: true }).click();
   const stock = page
     .getByRole("row")
     .filter({ has: page.getByRole("cell", { name: "stock", exact: true }) });
@@ -105,7 +105,7 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
     .getByRole("button", { name: "Create transformed dataset" })
     .click();
   await page.getByRole("link", { name: "Open transformed dataset" }).click();
-  await page.getByRole("button", { name: "Versions", exact: true }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
   await page.getByRole("button", { name: "Publish draft" }).click();
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "CSV", exact: true }).click();
@@ -121,19 +121,20 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await page.getByLabel("Workflow", { exact: true }).selectOption("validate");
   await page.getByRole("button", { name: "Save pipeline" }).click();
   await page.getByRole("button", { name: "Run pipeline" }).click();
-  await expect(
-    page.getByRole("cell", { name: "succeeded", exact: true }),
-  ).toBeVisible({ timeout: 30000 });
   await page.getByRole("button", { name: "Set weekly schedule" }).click();
   await expect(page.getByText("Monday at 09:00 UTC")).toBeVisible();
   await page
     .getByRole("navigation")
-    .getByRole("link", { name: "Job runs" })
+    .getByRole("link", { name: "Runs" })
     .click();
+  await expect(
+    page.getByRole("cell", { name: "succeeded", exact: true }),
+  ).toBeVisible({ timeout: 30000 });
   await page.getByRole("button", { name: "Logs", exact: true }).first().click();
   await expect(
     page.getByRole("cell", { name: "Completed", exact: true }),
   ).toBeVisible();
+  await page.getByText("Administration", { exact: true }).click();
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Settings" })
@@ -141,6 +142,7 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await page.getByLabel("Theme", { exact: true }).selectOption("dark");
   await page.getByRole("button", { name: "Save preferences" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByLabel("Account menu").click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(
     page.getByRole("heading", { name: "Welcome back" }),
@@ -194,10 +196,15 @@ test("a mobile business user recovers access, switches workspaces and imports a 
   await page
     .getByRole("button", { name: "Create workspace", exact: true })
     .click();
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page
     .getByRole("navigation")
-    .getByRole("link", { name: "Templates" })
+    .getByRole("link", { name: "Datasets" })
     .click();
+  await page
+    .getByRole("button", { name: "Create dataset", exact: true })
+    .click();
+  await page.getByRole("link", { name: "Templates" }).click();
   await page.getByLabel("Category").selectOption("Finance");
   await page.getByRole("button", { name: "Use template" }).click();
   await expect(
@@ -212,6 +219,7 @@ test("a mobile business user recovers access, switches workspaces and imports a 
     page.getByRole("heading", { name: "Travel expenses" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Add to favorites" }).click();
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Datasets" })
@@ -220,6 +228,8 @@ test("a mobile business user recovers access, switches workspaces and imports a 
   await expect(
     page.getByRole("cell", { name: "Travel expenses" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
+  await page.getByText("Administration", { exact: true }).click();
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Team" })
@@ -236,7 +246,6 @@ test("a mobile business user recovers access, switches workspaces and imports a 
   await page
     .getByRole("button", { name: "Create workspace", exact: true })
     .click();
-  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByLabel("Active workspace").selectOption({ label: "Research" });
   await expect(
     page.getByRole("heading", { name: "Workspace overview" }),

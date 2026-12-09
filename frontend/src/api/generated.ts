@@ -1912,6 +1912,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/pipelines/runs/{reference}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect Run */
+        get: operations["inspect_run_api_v1_workspaces__workspace_id__pipelines_runs__reference__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/pipelines/{pipeline_id}": {
         parameters: {
             query?: never;
@@ -3405,6 +3422,39 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /** RunDetail */
+        RunDetail: {
+            /** Attempt */
+            attempt: number;
+            /** Attention Step */
+            attention_step: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            definition: components["schemas"]["Definition"];
+            /** Error */
+            error: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Outputs */
+            outputs: {
+                [key: string]: unknown;
+            };
+            /** Status */
+            status: string;
+            /** Trigger */
+            trigger: string;
         };
         /** RunInfo */
         RunInfo: {
@@ -6531,6 +6581,8 @@ export interface operations {
                 q?: string | null;
                 sort?: string | null;
                 descending?: boolean;
+                report_id?: string | null;
+                issue?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -8689,6 +8741,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PipelineInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_run_api_v1_workspaces__workspace_id__pipelines_runs__reference__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                reference: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
                 };
             };
             /** @description Validation Error */

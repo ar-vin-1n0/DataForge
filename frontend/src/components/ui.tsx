@@ -168,7 +168,7 @@ export function Collection({
 }) {
   const [page, set] = useState(0);
   const q = useData<any[]>(
-    path + (path.includes("?") ? "&" : "?") + "limit=25&offset=" + page * 25,
+    path + (path.includes("?") ? "&" : "?") + "limit=26&offset=" + page * 25,
     true,
     poll,
   );
@@ -178,9 +178,11 @@ export function Collection({
       {q.isPending ? (
         <Busy />
       ) : (
-        q.data && <Table rows={q.data} fields={fields} action={action} />
+        q.data && (
+          <Table rows={q.data.slice(0, 25)} fields={fields} action={action} />
+        )
       )}
-      <Pager page={page} set={set} more={q.data?.length === 25} />
+      <Pager page={page} set={set} more={(q.data?.length ?? 0) > 25} />
     </>
   );
 }

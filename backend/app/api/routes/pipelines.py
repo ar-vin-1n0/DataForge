@@ -9,6 +9,7 @@ from app.api.dependencies import DB, Page, workspace_access
 from app.core.permissions import Permission
 from app.models import (
     Job,
+    JobLog,
     Pipeline,
     PipelineRun,
     Schedule,
@@ -18,6 +19,7 @@ from app.schemas.pipeline import (
     PipelineDetail,
     PipelineInfo,
     RunInfo,
+    RunDetail,
     ScheduleInfo,
     Weekly,
 )
@@ -132,6 +134,52 @@ async def runs(
         .offset(page.offset)
     )
     return [pipelines.run_info(run, job) for run, job in rows]
+
+
+@router.get("/runs/{reference}", response_model=RunDetail)
+async def inspect_run(
+    workspace_id: UUID,
+    reference: UUID,
+    db: DB,
+    current=Depends(workspace_access(Permission.WORKSPACE_VIEW)),
+):
+    result = (
+        await db.execute(
+            select(PipelineRun, Job)
+            .join(Job)
+            .where(
+                Job.workspace_id == workspace_id,
+                (PipelineRun.id == reference) | (Job.id == reference),
+            )
+        )
+    ).one_or_none()
+    if not result:
+        raise HTTPException(404, "Pipeline run not found")
+    run, job = result
+    events = (
+        await db.scalars(
+            select(JobLog)
+            .where(JobLog.job_id == job.id, JobLog.attempt == job.attempt)
+            .order_by(JobLog.created_at.desc(), JobLog.id.desc())
+        )
+    ).all()
+    step = next((key for key, output in run.outputs.items() if output["status"] == "blocked"), None)
+    if job.status == "failed":
+        step = next(
+            (
+                e.message.removeprefix("Starting step ")
+                for e in events
+                if e.message.startswith("Starting step ")
+            ),
+            None,
+        )
+    error = next((e.message for e in events if e.message.startswith("Failed (")), None)
+    return {
+        **pipelines.run_info(run, job),
+        "definition": job.payload["definition"],
+        "attention_step": step,
+        "error": error,
+    }
 
 
 @router.put("/{pipeline_id}/schedule", status_code=200, response_model=ScheduleInfo)

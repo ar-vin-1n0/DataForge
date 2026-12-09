@@ -1,38 +1,53 @@
 import { useState } from "react";
-import { Panel, Collection, useAction, Table } from "../../components/ui";
+import {
+  Panel,
+  Collection,
+  useAction,
+  useData,
+  ErrorText,
+  Table,
+} from "../../components/ui";
 import ActionForm from "../../components/ActionForm";
 import { api } from "../../api/client";
 import { useStudio } from "../../app/context";
-export default function Publication({ path }: { path: string }) {
+export default function Publication({
+  path,
+  reviewId,
+  latestVersion,
+}: {
+  path: string;
+  reviewId: string | null;
+  latestVersion?: number;
+}) {
   const { can, user } = useStudio(),
     a = useAction(),
     [key, set] = useState(""),
-    [review, inspect] = useState<any>(null);
+    [inspected, inspect] = useState<string | null>(null);
+  const id = inspected ?? reviewId;
+  const detail = useData(path + "/reviews/" + id, !!id),
+    review = detail.data;
+  const previous = review?.version ? review.version - 1 : latestVersion;
+  const baseline = useData(
+    path + "/versions/" + previous,
+    !!review && !!previous && ["pending", "approved"].includes(review.status),
+  );
+  const requestExample =
+    'curl -H "X-API-Key: $DATAFORGE_API_KEY" "' +
+    location.origin +
+    "/api/v1/published/datasets/" +
+    path.split("/").pop() +
+    "/records?version=" +
+    latestVersion +
+    '&limit=1"';
   return (
     <>
       <Panel title="Dataset reviews">
-        {can("dataset:update") && (
-          <ActionForm
-            label="Submit for review"
-            submit={() => api(path + "/reviews", "POST")}
-          />
-        )}
         <Collection
           path={path + "/reviews"}
           fields={["created_at", "status", "comment", "version"]}
-          action={(r) => (
-            <button
-              onClick={() =>
-                a.run(
-                  async () => inspect(await api(path + "/reviews/" + r.id)),
-                  "",
-                )
-              }
-            >
-              Inspect
-            </button>
-          )}
+          action={(r) => <button onClick={() => inspect(r.id)}>Inspect</button>}
         />
+        <ErrorText error={detail.error || baseline.error} />
         {review && (
           <>
             <h3>Review discussion</h3>
@@ -49,6 +64,19 @@ export default function Publication({ path }: { path: string }) {
                 }
               />
             )}
+            {["approved", "pending"].includes(review.status) &&
+              (!previous || baseline.data) && (
+                <>
+                  <h3>Proposed field changes</h3>
+                  <Table
+                    rows={fieldChanges(
+                      baseline.data?.records || [],
+                      review.records,
+                    )}
+                    fields={["record", "field", "previous", "proposed"]}
+                  />
+                </>
+              )}
             <h3>Submitted records</h3>
             <Table
               rows={review.records.map((r: any) => r.data)}
@@ -80,6 +108,26 @@ export default function Publication({ path }: { path: string }) {
           </>
         )}
       </Panel>
+      {latestVersion && (
+        <Panel title="Published dataset API">
+          <p>Live version {latestVersion} · records:read</p>
+          <pre>{requestExample}</pre>
+          <button
+            onClick={() =>
+              a.run(
+                () => navigator.clipboard.writeText(requestExample),
+                "Request copied",
+              )
+            }
+          >
+            Copy request
+          </button>
+          <details>
+            <summary>Sample response</summary>
+            <SampleResponse path={path} version={latestVersion} />
+          </details>
+        </Panel>
+      )}
       {can("dataset:publish") && (
         <>
           <Panel title="Scoped API keys">
@@ -174,6 +222,51 @@ export default function Publication({ path }: { path: string }) {
         </>
       )}
       {a.feedback}
+    </>
+  );
+}
+
+function fieldChanges(before: any[], after: any[]) {
+  const old = new Map(before.map((row) => [row.id, row.data]));
+  const next = new Map(after.map((row) => [row.id, row.data]));
+  const changes = [];
+  for (const id of new Set([...old.keys(), ...next.keys()])) {
+    const a = old.get(id) ?? {},
+      b = next.get(id) ?? {};
+    for (const field of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (JSON.stringify(a[field]) !== JSON.stringify(b[field]))
+        changes.push({
+          record: b.product_id ?? a.product_id ?? id,
+          field,
+          previous: a[field],
+          proposed: b[field],
+        });
+    }
+  }
+  return changes;
+}
+
+function SampleResponse({ path, version }: { path: string; version: number }) {
+  const snapshot = useData(path + "/versions/" + version);
+  return (
+    <>
+      <ErrorText error={snapshot.error} />
+      {snapshot.data && (
+        <pre>
+          {JSON.stringify(
+            {
+              dataset_id: snapshot.data.dataset_id,
+              version,
+              columns: snapshot.data.columns,
+              records: snapshot.data.records.slice(0, 1),
+              offset: 0,
+              limit: 1,
+            },
+            null,
+            2,
+          )}
+        </pre>
+      )}
     </>
   );
 }

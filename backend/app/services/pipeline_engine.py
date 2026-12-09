@@ -27,6 +27,7 @@ async def perform(db, job, checkpoint):
         if any(outputs[k]["status"] != "ok" for k in parents):
             outputs[key] = {"status": "skipped"}
             continue
+        await checkpoint(35 + int(55 * (i - 1) / len(nodes)), f"Starting step {key}")
         permission = {
             "dataset": Permission.DATASET_READ,
             "connector": Permission.DATASET_CREATE,

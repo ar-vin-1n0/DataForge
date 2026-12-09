@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>DataForge · Supplier price review</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f3f4f8;
+      color: #22243a;
+      font: 16px system-ui;
+    }
+    main {
+      max-width: 70rem;
+      margin: auto;
+      padding: 1rem;
+    }
+    header,
+    article {
+      background: white;
+      padding: 1rem;
+      border: 1px solid #dddfea;
+      border-radius: 0.6rem;
+      margin: 1rem 0;
+      overflow-wrap: anywhere;
+    }
+    nav {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    button,
+    select,
+    input {
+      font: inherit;
+      padding: 0.5rem;
+      border: 1px solid #a6a8bc;
+      border-radius: 0.3rem;
+    }
+    button {
+      background: #fff;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    .grid {
+      overflow: auto;
+    }
+    td,
+    th {
+      padding: 0.6rem;
+      text-align: left;
+      white-space: nowrap;
+      border-bottom: 1px solid #ddd;
+    }
+    aside {
+      background: #ecebf9;
+      padding: 1rem;
+    }
+    small {
+      color: #505367;
+    }
+    output {
+      display: block;
+    }
+  </style>
+  <main>
+    <header>
+      <strong>DataForge / Supplier operations</strong>
+      <label
+        >Test role
+        <select id="role">
+          <option>Editor</option>
+          <option>Admin</option>
+          <option>Viewer</option>
+        </select></label
+      ><label><input id="empty" type="checkbox" /> Empty workspace</label>
+    </header>
+    <nav id="nav"></nav>
+    <article id="screen"></article>
+  </main>
+  <script>
+    const screens = [
+      "Dataset library",
+      "Data",
+      "Quality",
+      "Publication review",
+      "Run detail",
+    ];
+    let current = screens[0],
+      price = 500,
+      live = 500,
+      pending = false,
+      editing = false;
+    const filename =
+      "Western-region_supplier-catalogue_revised-price-list_December-2026.csv";
+    function go(name) {
+      current = name;
+      editing = false;
+      render();
+    }
+    function button(label, fn, parent, disabled = false) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.disabled = disabled;
+      b.onclick = fn;
+      parent.append(b);
+      return b;
+    }
+    for (const name of screens) button(name, () => go(name), nav);
+    function render() {
+      screenEl.innerHTML =
+        "<small>Supplier operations</small><h1>" + current + "</h1>";
+      const add = (html) => screenEl.insertAdjacentHTML("beforeend", html);
+      if (empty.checked) {
+        add("<p>No datasets in this workspace.</p>");
+        return;
+      }
+      if (current === screens[0]) {
+        add(
+          "<h2>Supplier catalogue</h2><p>" +
+            filename +
+            " · 25 rows · 20 columns</p>",
+        );
+        button("Open dataset", () => go("Data"), screenEl);
+      }
+      if (current === "Data") {
+        add(
+          "<p>Published price ₹" +
+            live +
+            " · Draft price ₹" +
+            price +
+            '</p><div class="grid"><table><tr>' +
+            [
+              "Product ID",
+              "Product",
+              "Price",
+              ...Array.from({ length: 17 }, (_, i) => "Attribute " + (i + 1)),
+            ]
+              .map((x) => "<th>" + x + "</th>")
+              .join("") +
+            "</tr><tr><td>00123</td><td>Mouse</td><td>₹" +
+            price +
+            "</td></tr></table></div>",
+        );
+        button(
+          "Edit mouse",
+          () => {
+            editing = true;
+            render();
+          },
+          screenEl,
+          role.value === "Viewer" || pending,
+        );
+        if (editing) {
+          add(
+            '<aside><label>Mouse price <input id="amount" type="number" min="0" value="' +
+              price +
+              '"></label></aside>',
+          );
+          amount.focus();
+          button(
+            "Save draft",
+            () => {
+              if (amount.value && amount.validity.valid) {
+                price = Number(amount.value);
+                editing = false;
+                render();
+              }
+            },
+            screenEl,
+          );
+        }
+        button(
+          "Submit for approval",
+          () => {
+            pending = true;
+            go("Publication review");
+          },
+          screenEl,
+          pending || price === live || role.value === "Viewer",
+        );
+      }
+      if (current === "Quality") {
+        add(
+          "<h2>Missing price · 1 row</h2><p>USB cable · Product 00124 · price is required</p>",
+        );
+      }
+      if (current === "Publication review") {
+        add(
+          "<h2>" +
+            (pending ? "Awaiting approval" : "Publication status") +
+            "</h2><p>00123 · Mouse · Price</p><strong>₹" +
+            live +
+            " → ₹" +
+            price +
+            "</strong>",
+        );
+        button(
+          "Approve and publish",
+          () => {
+            live = price;
+            pending = false;
+            render();
+          },
+          screenEl,
+          !pending || role.value !== "Admin",
+        );
+      }
+      if (current === "Run detail")
+        add(
+          "<h2>Import supplier catalogue</h2><p>Failed · Step 2 of 3 · Validate price</p><p>Input: " +
+            filename +
+            " · row 2</p><p>Missing required price for product 00124.</p>",
+        );
+    }
+    const screenEl = document.querySelector("#screen");
+    role.onchange = empty.onchange = render;
+    render();
+  </script>
+</html>

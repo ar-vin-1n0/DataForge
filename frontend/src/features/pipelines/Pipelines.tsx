@@ -62,7 +62,7 @@ export default function Pipelines() {
                 <h2>{detail.data.name}</h2>
               )}
               <Panel
-                title="Execution history"
+                title="Execution"
                 action={
                   can("pipeline:execute") && (
                     <button
@@ -77,18 +77,7 @@ export default function Pipelines() {
                   )
                 }
               >
-                <Collection
-                  key={pid}
-                  path={path + "/runs"}
-                  poll
-                  fields={[
-                    "status",
-                    "trigger",
-                    "attempt",
-                    "created_at",
-                    "outputs",
-                  ]}
-                />
+                <Link to={"/w/" + ws.id + "/jobs"}>Inspect runs</Link>
               </Panel>
               <Panel title="Weekly schedule">
                 <p>

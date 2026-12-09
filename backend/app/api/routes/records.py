@@ -22,10 +22,14 @@ async def list_records(
     q: str | None = None,
     sort: str | None = None,
     descending: bool = False,
+    report_id: UUID | None = None,
+    issue: str | None = None,
     current=Depends(workspace_access(Permission.DATASET_READ, lock_for_write=True)),
 ):
     await datasets.get(db, workspace_id, dataset_id)
-    return await records.page(db, dataset_id, page.limit, page.offset, q, sort, descending)
+    return await records.page(
+        db, dataset_id, page.limit, page.offset, q, sort, descending, report_id, issue
+    )
 
 
 @router.get("/{dataset_id}/records/{record_id}", response_model=RecordResponse)

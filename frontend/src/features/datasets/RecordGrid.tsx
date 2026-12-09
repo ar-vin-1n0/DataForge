@@ -3,7 +3,7 @@ import RecordTrash from "../records/RecordTrash";
 import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
 import { useDebounce } from "../../hooks/useDebounce";
 import SavedViews from "../records/SavedViews";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Field,
   Pager,
@@ -23,10 +23,14 @@ export default function RecordGrid({
   path,
   cols,
   edit,
+  report,
+  issue,
 }: {
   path: string;
   cols: any[];
   edit: boolean;
+  report: string | null;
+  issue: string | null;
 }) {
   const [search, set] = useState(""),
     [page, pg] = useState(0),
@@ -34,14 +38,57 @@ export default function RecordGrid({
     [desc, reverse] = useState(false),
     [row, choose] = useState<any>(null),
     [selected, select] = useState<any[]>([]);
-  useUnsavedChanges(!!row);
+  const [dirty, setDirty] = useState(false);
+  const [pending, setPending] = useState<(() => void) | null>(null);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const visible = cols.filter((c) => !hidden.includes(c.name));
+  const blocker = useUnsavedChanges(dirty);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const warning = blocker.state === "blocked" || !!pending;
+  useEffect(() => {
+    if (warning) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [warning]);
+  function guard(action: () => void) {
+    if (dirty) setPending(() => action);
+    else action();
+  }
+  function open(record: any, button: HTMLElement) {
+    guard(() => {
+      opener.current = button;
+      setDirty(false);
+      choose(record);
+    });
+  }
+  function close() {
+    setDirty(false);
+    choose(null);
+    requestAnimationFrame(() =>
+      (opener.current?.isConnected ? opener.current : grid.current)?.focus(),
+    );
+  }
+  function keep() {
+    setPending(null);
+    if (blocker.state === "blocked") blocker.reset();
+  }
+  function discard() {
+    setDirty(false);
+    setPending(null);
+    if (blocker.state === "blocked") blocker.proceed();
+    else pending?.();
+  }
   const query = useDebounce(search);
   const data = useData<any[]>(
     path +
-      "/records?limit=25&offset=" +
+      "/records?limit=26&offset=" +
       25 * page +
       "&q=" +
       encodeURIComponent(query) +
+      (report
+        ? "&" + new URLSearchParams({ report_id: report, issue: issue ?? "" })
+        : "") +
       (sort ? "&sort=" + encodeURIComponent(sort) + "&descending=" + desc : ""),
   );
   const a = useAction();
@@ -68,16 +115,43 @@ export default function RecordGrid({
           }}
         />
         {edit && (
-          <button onClick={() => choose({ data: {} })}>Add record</button>
+          <button onClick={(e) => open({ data: {} }, e.currentTarget)}>
+            Add record
+          </button>
         )}
       </div>
       <ErrorText error={data.error} />
-      <div className="scroll">
+      <details>
+        <summary>Column visibility</summary>
+        {cols.map((c) => (
+          <label key={c.id}>
+            <input
+              aria-label={"Show column " + c.name}
+              type="checkbox"
+              checked={!hidden.includes(c.name)}
+              onChange={() =>
+                setHidden(
+                  hidden.includes(c.name)
+                    ? hidden.filter((x) => x !== c.name)
+                    : [...hidden, c.name],
+                )
+              }
+            />
+            {c.name}
+          </label>
+        ))}
+      </details>
+      <div
+        className="scroll record-grid"
+        aria-label="Records"
+        tabIndex={-1}
+        ref={grid}
+      >
         <table>
           <thead>
             <tr>
               {edit && <th>Select</th>}
-              {cols.map((c) => (
+              {visible.map((c) => (
                 <th key={c.id}>
                   <button
                     onClick={() => {
@@ -96,7 +170,7 @@ export default function RecordGrid({
             </tr>
           </thead>
           <tbody>
-            {data.data?.map((r) => (
+            {data.data?.slice(0, 25).map((r) => (
               <tr key={r.id}>
                 {edit && (
                   <td>
@@ -118,7 +192,7 @@ export default function RecordGrid({
                     />
                   </td>
                 )}
-                {cols.map((c) => (
+                {visible.map((c) => (
                   <td key={c.id}>
                     {display(
                       Object.hasOwn(r.data, c.name) ? r.data[c.name] : null,
@@ -127,7 +201,9 @@ export default function RecordGrid({
                 ))}
                 {edit && (
                   <td>
-                    <button onClick={() => choose(r)}>Edit</button>
+                    <button onClick={(e) => open(r, e.currentTarget)}>
+                      Edit
+                    </button>
                   </td>
                 )}
               </tr>
@@ -135,8 +211,28 @@ export default function RecordGrid({
           </tbody>
         </table>
       </div>
-      {data.data?.length === 0 && <Empty>No matching records</Empty>}
-      <Pager page={page} set={pg} more={data.data?.length === 25} />
+      {data.data?.length === 0 && (
+        <Empty>
+          {query ? (
+            <>
+              No matching records{" "}
+              <button
+                onClick={() => {
+                  set("");
+                  pg(0);
+                }}
+              >
+                Clear search
+              </button>
+            </>
+          ) : report ? (
+            "No records match this issue"
+          ) : (
+            "No records yet"
+          )}
+        </Empty>
+      )}
+      <Pager page={page} set={pg} more={(data.data?.length ?? 0) > 25} />
       {edit && (
         <>
           <BulkActions path={path} rows={selected} clear={() => select([])} />
@@ -144,10 +240,24 @@ export default function RecordGrid({
         </>
       )}
       {row && (
-        <section className="editor">
+        <section
+          key={row.id ?? "new"}
+          aria-label="Record editor"
+          role="region"
+          className="editor record-sheet"
+        >
           <h3>{row.id ? "Edit record" : "Add record"}</h3>
           <form
             key={row.id || "new"}
+            onChange={(e) => {
+              const values = new FormData(e.currentTarget);
+              setDirty(
+                cols.some(
+                  (c) =>
+                    values.get(c.name) !== inputValue(row.data[c.name], c.kind),
+                ),
+              );
+            }}
             onSubmit={(e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
@@ -174,13 +284,14 @@ export default function RecordGrid({
                     ? { data: values, expected: row.data }
                     : { data: values },
                 );
-                choose(null);
+                close();
               }, "Record saved");
             }}
           >
             {cols.map((c) => (
               <Field key={c.id} label={c.name}>
                 <input
+                  autoFocus={c === cols[0]}
                   name={c.name}
                   defaultValue={inputValue(row.data[c.name], c.kind)}
                 />
@@ -189,7 +300,7 @@ export default function RecordGrid({
             <button className="primary" disabled={a.busy}>
               Save record
             </button>
-            <button type="button" onClick={() => choose(null)}>
+            <button type="button" onClick={() => guard(close)}>
               Cancel
             </button>
           </form>
@@ -202,12 +313,27 @@ export default function RecordGrid({
                   action: "delete",
                   records: [{ id: row.id, expected: row.data }],
                 });
-                choose(null);
+                close();
               }}
             />
           )}
         </section>
       )}
+      <dialog
+        ref={dialog}
+        aria-labelledby="unsaved-title"
+        onCancel={(e) => {
+          e.preventDefault();
+          keep();
+        }}
+      >
+        <h2 id="unsaved-title">Discard unsaved changes?</h2>
+        <p>Your record has unsaved edits.</p>
+        <button autoFocus onClick={keep}>
+          Keep editing
+        </button>{" "}
+        <button onClick={discard}>Discard changes</button>
+      </dialog>
       {a.feedback}
     </>
   );
