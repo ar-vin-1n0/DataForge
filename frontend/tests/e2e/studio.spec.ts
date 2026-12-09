@@ -456,17 +456,19 @@ test("supplier editor submits a price and a separate admin reviews its live diff
       manager.getByRole("button", { name: "Publish draft" }),
     ).toHaveCount(0);
     await manager.getByRole("button", { name: "Review submission" }).click();
-    const change = manager
-      .getByRole("row")
-      .filter({
-        has: manager.getByRole("cell", { name: "price", exact: true }),
-      });
+    const change = manager.getByRole("row").filter({
+      has: manager.getByRole("cell", { name: "price", exact: true }),
+    });
     for (const value of ["00123", "500", "550"])
       await expect(
         change.getByRole("cell", { name: value, exact: true }),
       ).toBeVisible();
     await manager.getByRole("button", { name: "Submit decision" }).click();
-    await expect(manager.getByText(/Live version 2/)).toBeVisible();
+    await expect(
+      manager.getByText(
+        /Live version 2 · Draft matches live · Review approved/,
+      ),
+    ).toBeVisible();
   } finally {
     await admin.close();
   }

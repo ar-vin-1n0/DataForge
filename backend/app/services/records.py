@@ -38,7 +38,7 @@ async def page(
     sort=None,
     descending=False,
     report_id=None,
-    issue=None,
+    facet=None,
     field=None,
     equals=None,
 ):
@@ -46,8 +46,8 @@ async def page(
     if report_id:
         await get_report(db, dataset_id, report_id)
         errors = select(ValidationError.record_id).where(ValidationError.report_id == report_id)
-        if issue:
-            errors = errors.where(ValidationError.issues.contains([{"code": issue}]))
+        if facet:
+            errors = errors.where(ValidationError.issues.contains([facet]))
         stmt = stmt.where(DraftRecord.id.in_(errors))
     if q:
         stmt = stmt.where(cast(DraftRecord.data, String).icontains(q, autoescape=True))

@@ -1,9 +1,13 @@
+import { resolve } from "node:path";
+
 import { test, expect, type Page } from "@playwright/test";
+
+test.use({ actionTimeout: 10000 });
 
 async function catalogue(
   page: Page,
   count: number,
-  wide = false,
+  width: "single" | "wide" | "standard" = "standard",
   role = "editor",
 ) {
   const rows = Array.from({ length: count }, (_, i) => ({
@@ -14,14 +18,17 @@ async function catalogue(
       price: i === 1 ? null : 500,
     },
   }));
-  const names = [
-    "product_id",
-    "product",
-    "price",
-    ...(wide
-      ? Array.from({ length: 17 }, (_, i) => "Supplier attribute " + i)
-      : []),
-  ];
+  const names =
+    width === "single"
+      ? ["product_id"]
+      : [
+          "product_id",
+          "product",
+          "price",
+          ...(width === "wide"
+            ? Array.from({ length: 17 }, (_, i) => "Supplier attribute " + i)
+            : []),
+        ];
   await page.addInitScript(() => {
     document.cookie = "__Host-dataforge-csrf=test; secure; path=/";
   });
@@ -114,29 +121,43 @@ test("row sheet focuses and restores the first and last edit button", async ({
     await expect(edit).toBeFocused();
   }
 });
-test("dirty guard covers tabs, sidebar, workspace switch and Back", async ({
+for (const destination of ["Quality", "Datasets", "workspace", "Back"])
+  test(
+    "keep unsaved edit when navigating to " + destination,
+    async ({ page }) => {
+      await catalogue(page, 25);
+      // Give Back a committed history entry inside the application.
+      await btn(page, "Columns").click();
+      await expect(
+        page.getByRole("heading", { name: "Dataset schema" }),
+      ).toBeVisible();
+      await btn(page, "Records").click();
+      await expect(page).toHaveURL(/tab=Records/);
+      await btn(page, "Edit").first().click();
+      const price = page.getByLabel("price", { exact: true });
+      await price.fill("550");
+      if (destination === "Quality") await btn(page, "Quality").click();
+      if (destination === "Datasets")
+        await page
+          .getByRole("navigation")
+          .getByRole("link", { name: "Datasets", exact: true })
+          .click();
+      if (destination === "workspace")
+        await page.getByLabel("Active workspace").selectOption("sales");
+      if (destination === "Back") await page.evaluate(() => history.back());
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await btn(page, "Keep editing").click();
+      await expect(price).toHaveValue("550");
+      await expect(page).toHaveURL(/tab=Records/);
+    },
+  );
+test("reverted edits leave silently and discard completes navigation", async ({
   page,
 }) => {
   await catalogue(page, 25);
-  await btn(page, "Columns").click();
-  await btn(page, "Records").click();
   await btn(page, "Edit").first().click();
   const price = page.getByLabel("price", { exact: true });
   await price.fill("550");
-  for (const navigate of [
-    () => btn(page, "Quality").click(),
-    () =>
-      page
-        .getByRole("navigation")
-        .getByRole("link", { name: "Datasets" })
-        .click(),
-    () => page.getByLabel("Active workspace").selectOption("sales"),
-    () => page.evaluate(() => history.back()),
-  ]) {
-    await navigate();
-    await btn(page, "Keep editing").click();
-    await expect(price).toHaveValue("550");
-  }
   await price.fill("500");
   await btn(page, "Columns").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -149,27 +170,73 @@ test("dirty guard covers tabs, sidebar, workspace switch and Back", async ({
     page.getByRole("heading", { name: "Quality checks" }),
   ).toBeVisible();
 });
-test("phone drawer preserves viewport and wide grid scrolls locally", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await catalogue(page, 25, true);
-  const widths = () =>
-    page.evaluate(() => [
-      document.documentElement.scrollWidth,
-      document.querySelector("main")!.clientWidth,
-    ]);
-  const closed = await widths();
-  expect(closed[0]).toBe(390);
-  await btn(page, "Toggle navigation").click();
-  await expect(page.getByRole("navigation")).toBeVisible();
-  expect(await widths()).toEqual(closed);
-  await page.keyboard.press("Escape");
-  expect(
-    await page
-      .locator(".record-grid")
-      .evaluate((el) => el.scrollWidth > el.clientWidth),
-  ).toBe(true);
-  await btn(page, "Edit").first().click();
-  await expect(page.getByLabel("product_id", { exact: true })).toBeInViewport();
-});
+for (const columns of ["single", "wide"] as const)
+  test("390px drawer and " + columns + " catalogue", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await catalogue(page, 25, columns);
+    const widths = () =>
+      page.evaluate(() => [
+        document.documentElement.scrollWidth,
+        document.querySelector("main")!.clientWidth,
+      ]);
+    const closed = await widths();
+    expect(closed[0]).toBe(390);
+    await btn(page, "Toggle navigation").click();
+    await expect(page.getByRole("navigation")).toBeVisible();
+    expect(await widths()).toEqual(closed);
+    await page.keyboard.press("Escape");
+    if (columns === "wide")
+      expect(
+        await page
+          .locator(".record-grid")
+          .evaluate((el) => el.scrollWidth > el.clientWidth),
+      ).toBe(true);
+    await btn(page, "Edit").first().click();
+    await expect(
+      page.getByLabel("product_id", { exact: true }),
+    ).toBeInViewport();
+  });
+
+for (const width of [390, 1440])
+  test("five supplier prototype screens at " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.route("**/__supplier-prototype", (route) =>
+      route.fulfill({
+        path: resolve("../docs/prototypes/supplier.html"),
+        contentType: "text/html; charset=utf-8",
+      }),
+    );
+    await page.goto("/__supplier-prototype");
+    for (const name of [
+      "Dataset library",
+      "Data",
+      "Quality",
+      "Publication review",
+      "Run detail",
+    ]) {
+      await btn(page, name).click();
+      await expect(
+        page.getByRole("heading", { name, exact: true }),
+      ).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+    }
+    await btn(page, "Data").click();
+    await btn(page, "Edit mouse").click();
+    await page.getByLabel("Mouse price").fill("550");
+    await btn(page, "Save draft").click();
+    await btn(page, "Submit for approval").click();
+    await expect(page.getByText("₹500 → ₹550")).toBeVisible();
+    await expect(btn(page, "Approve and publish")).toBeDisabled();
+    await page.getByLabel("Test role").selectOption("Admin");
+    await btn(page, "Approve and publish").click();
+    await btn(page, "Data").click();
+    await expect(page.getByText(/Published price ₹550/)).toBeVisible();
+    await page.getByLabel("Test role").selectOption("Viewer");
+    await expect(btn(page, "Edit mouse")).toBeDisabled();
+    await page.getByLabel("Empty workspace").check();
+    await expect(
+      page.getByText("No datasets in this workspace."),
+    ).toBeVisible();
+  });

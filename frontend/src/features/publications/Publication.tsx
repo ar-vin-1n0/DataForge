@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import {
   Panel,
   Collection,
@@ -6,6 +6,7 @@ import {
   useData,
   ErrorText,
   Table,
+  Pager,
 } from "../../components/ui";
 import ActionForm from "../../components/ActionForm";
 import { api } from "../../api/client";
@@ -22,6 +23,7 @@ export default function Publication({
   const { can, user } = useStudio(),
     a = useAction(),
     [key, set] = useState(""),
+    [sample, showSample] = useState(false),
     [inspected, inspect] = useState<string | null>(null);
   const id = inspected ?? reviewId;
   const detail = useData(path + "/reviews/" + id, !!id),
@@ -50,38 +52,17 @@ export default function Publication({
         <ErrorText error={detail.error || baseline.error} />
         {review && (
           <>
-            <h3>Review discussion</h3>
-            <Collection
-              path={path + "/reviews/" + review.id + "/comments"}
-              fields={["created_at", "body", "author_id"]}
-            />
-            {can("dataset:update") && (
-              <ActionForm
-                label="Add comment"
-                fields={[{ key: "body", label: "Review comment" }]}
-                submit={(v) =>
-                  api(path + "/reviews/" + review.id + "/comments", "POST", v)
-                }
-              />
-            )}
             {["approved", "pending"].includes(review.status) &&
               (!previous || baseline.data) && (
                 <>
                   <h3>Proposed field changes</h3>
-                  <Table
-                    rows={fieldChanges(
-                      baseline.data?.records || [],
-                      review.records,
-                    )}
-                    fields={["record", "field", "previous", "proposed"]}
+                  <ChangeList
+                    key={review.id}
+                    before={baseline.data?.records}
+                    after={review.records}
                   />
                 </>
               )}
-            <h3>Submitted records</h3>
-            <Table
-              rows={review.records.map((r: any) => r.data)}
-              fields={Object.keys(review.columns)}
-            />
             {can("dataset:publish") &&
               review.requested_by !== user.id &&
               review.status === "pending" && (
@@ -105,6 +86,27 @@ export default function Publication({
                   }}
                 />
               )}
+            <h3>Review discussion</h3>
+            <Collection
+              path={path + "/reviews/" + review.id + "/comments"}
+              fields={["created_at", "body", "author_id"]}
+            />
+            {can("dataset:update") && (
+              <ActionForm
+                label="Add comment"
+                fields={[{ key: "body", label: "Review comment" }]}
+                submit={(v) =>
+                  api(path + "/reviews/" + review.id + "/comments", "POST", v)
+                }
+              />
+            )}
+            <details>
+              <summary>Submitted records</summary>
+              <Table
+                rows={review.records.map((r: any) => r.data)}
+                fields={Object.keys(review.columns)}
+              />
+            </details>
           </>
         )}
       </Panel>
@@ -122,9 +124,9 @@ export default function Publication({
           >
             Copy request
           </button>
-          <details>
+          <details onToggle={(e) => showSample(e.currentTarget.open)}>
             <summary>Sample response</summary>
-            <SampleResponse path={path} version={latestVersion} />
+            {sample && <SampleResponse path={path} version={latestVersion} />}
           </details>
         </Panel>
       )}
@@ -222,6 +224,29 @@ export default function Publication({
         </>
       )}
       {a.feedback}
+    </>
+  );
+}
+
+function ChangeList({ before, after }: { before?: any[]; after: any[] }) {
+  const changes = useMemo(
+    () => fieldChanges(before ?? [], after),
+    [before, after],
+  );
+  const [page, setPage] = useState(0);
+  return (
+    <>
+      <Table
+        rows={changes.slice(page * 25, page * 25 + 25)}
+        fields={["record", "field", "previous", "proposed"]}
+      />
+      {changes.length > 25 && (
+        <Pager
+          page={page}
+          set={setPage}
+          more={(page + 1) * 25 < changes.length}
+        />
+      )}
     </>
   );
 }

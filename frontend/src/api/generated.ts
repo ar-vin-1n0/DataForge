@@ -1377,6 +1377,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}/validation/reports/{report_id}/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Issue Facets */
+        get: operations["issue_facets_api_v1_workspaces__workspace_id__datasets__dataset_id__validation_reports__report_id__facets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/datasets/{dataset_id}/validation/reports/{report_id}/invalid-records": {
         parameters: {
             query?: never;
@@ -2716,6 +2733,17 @@ export interface components {
             code: string;
             /** Column */
             column?: string | null;
+            /** Rule Id */
+            rule_id?: string | null;
+        };
+        /** IssueFacet */
+        IssueFacet: {
+            /** Code */
+            code: string;
+            /** Column */
+            column?: string | null;
+            /** Rows */
+            rows: number;
             /** Rule Id */
             rule_id?: string | null;
         };
@@ -6583,6 +6611,8 @@ export interface operations {
                 descending?: boolean;
                 report_id?: string | null;
                 issue?: string | null;
+                issue_column?: string | null;
+                rule_id?: string | null;
                 field?: string | null;
                 equals?: string | null;
                 limit?: number;
@@ -7422,6 +7452,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_facets_api_v1_workspaces__workspace_id__datasets__dataset_id__validation_reports__report_id__facets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                dataset_id: string;
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueFacet"][];
                 };
             };
             /** @description Validation Error */

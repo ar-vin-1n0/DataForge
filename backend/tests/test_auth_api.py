@@ -1000,6 +1000,12 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
             await self.client.post(catalogue + "/validation/reports", headers=edit_auth)
         ).json()
         self.assertEqual(report["invalid"], 1)
+        facets = await self.client.get(
+            f"{catalogue}/validation/reports/{report['id']}/facets", headers=read_auth
+        )
+        self.assertEqual(
+            facets.json(), [{"code": "missing", "column": "price", "rule_id": None, "rows": 1}]
+        )
         invalid = await self.client.get(
             catalogue + "/records",
             params={"report_id": report["id"], "issue": "missing"},

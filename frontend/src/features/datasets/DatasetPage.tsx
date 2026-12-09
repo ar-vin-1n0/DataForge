@@ -153,7 +153,7 @@ export default function DatasetPage() {
         <Panel title="Draft records">
           {params.has("report") && (
             <p>
-              Filtered by {params.get("issue")}{" "}
+              Filtered by {params.get("issue")} {params.get("issue_column")}{" "}
               <button onClick={() => set({ tab: "Records" })}>
                 Clear filter
               </button>
@@ -166,6 +166,7 @@ export default function DatasetPage() {
                         "POST",
                       );
                       set({
+                        ...Object.fromEntries(params),
                         tab: "Records",
                         report: report.id,
                         issue: params.get("issue") || "",
@@ -181,7 +182,11 @@ export default function DatasetPage() {
           <RecordGrid
             onDirty={setRecordDirty}
             report={params.get("report")}
-            issue={params.get("issue")}
+            facet={new URLSearchParams(
+              [...params].filter(([k]) =>
+                ["issue", "issue_column", "rule_id"].includes(k),
+              ),
+            ).toString()}
             key={path + (params.get("report") ?? "")}
             path={path}
             cols={cols.data}
@@ -252,7 +257,15 @@ export default function DatasetPage() {
           path={path}
           columns={names}
           edit={edit}
-          filter={(report, issue) => set({ tab: "Records", report, issue })}
+          filter={(report, facet) =>
+            set({
+              tab: "Records",
+              report,
+              issue: facet.code,
+              ...(facet.column ? { issue_column: facet.column } : {}),
+              ...(facet.rule_id ? { rule_id: facet.rule_id } : {}),
+            })
+          }
           clean={() => set({ tab: "Transform" })}
         />
       ) : tab === "Transform" && edit ? (

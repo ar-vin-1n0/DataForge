@@ -24,14 +24,14 @@ export default function RecordGrid({
   cols,
   edit,
   report,
-  issue,
+  facet,
   onDirty,
 }: {
   path: string;
   cols: any[];
   edit: boolean;
   report: string | null;
-  issue: string | null;
+  facet: string;
   onDirty: (dirty: boolean) => void;
 }) {
   const [search, set] = useState(""),
@@ -104,7 +104,7 @@ export default function RecordGrid({
       encodeURIComponent(query) +
       (field ? "&" + new URLSearchParams({ field, equals: match }) : "") +
       (report
-        ? "&" + new URLSearchParams({ report_id: report, issue: issue ?? "" })
+        ? "&" + new URLSearchParams({ report_id: report }) + "&" + facet
         : "") +
       (sort ? "&sort=" + encodeURIComponent(sort) + "&descending=" + desc : ""),
   );
@@ -393,6 +393,7 @@ export default function RecordGrid({
               Cancel
             </button>
           </form>
+          {a.feedback}
           {row.id && (
             <ActionForm
               label="Delete record"
@@ -424,7 +425,7 @@ export default function RecordGrid({
         </button>{" "}
         <button onClick={discard}>Discard changes</button>
       </dialog>
-      {a.feedback}
+      {!row && a.feedback}
     </>
   );
 }

@@ -24,11 +24,22 @@ async def list_records(
     descending: bool = False,
     report_id: UUID | None = None,
     issue: str | None = None,
+    issue_column: str | None = None,
+    rule_id: UUID | None = None,
     field: str | None = None,
     equals: str | None = None,
     current=Depends(workspace_access(Permission.DATASET_READ, lock_for_write=True)),
 ):
     await datasets.get(db, workspace_id, dataset_id)
+    facet = {
+        key: value
+        for key, value in {
+            "code": issue,
+            "column": issue_column,
+            "rule_id": str(rule_id) if rule_id else None,
+        }.items()
+        if value
+    }
     return await records.page(
         db,
         dataset_id,
@@ -37,10 +48,10 @@ async def list_records(
         q,
         sort,
         descending,
-        report_id,
-        issue,
-        field,
-        equals,
+        report_id=report_id,
+        facet=facet,
+        field=field,
+        equals=equals,
     )
 
 
