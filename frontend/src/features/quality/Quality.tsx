@@ -68,11 +68,6 @@ export default function Quality({
             Run validation
           </button>
         )}
-        <Collection
-          path={base + "/reports"}
-          fields={["created_at", "total", "invalid"]}
-          action={(r) => <button onClick={() => set(r)}>Inspect report</button>}
-        />
         {active && (
           <>
             <h3>
@@ -98,6 +93,11 @@ export default function Quality({
             />
           </>
         )}
+        <Collection
+          path={base + "/reports"}
+          fields={["created_at", "total", "invalid"]}
+          action={(r) => <button onClick={() => set(r)}>Inspect report</button>}
+        />
       </Panel>
       <Panel title="Validation rules">
         <Collection

@@ -40,6 +40,8 @@ export default function Operations({
   const job = run.data?.job_id ?? selected;
   const nav = useNavigate(),
     status = useData(root + "/jobs/" + job, !!job && page === "jobs", true);
+  const dataset = params.get("dataset"),
+    destinationPath = root + "/datasets/" + dataset;
   const base = "/w/" + ws.id;
   return (
     <>
@@ -59,6 +61,31 @@ export default function Operations({
                   <Link to={base + "/pipelines/" + run.data.pipeline_id}>
                     Open pipeline definition
                   </Link>
+                  {["blocked", "failed"].includes(run.data.status) &&
+                    can("pipeline:execute") && (
+                      <button
+                        disabled={a.busy}
+                        onClick={() => {
+                          if (
+                            confirm(
+                              "Start a new run using the current pipeline definition?",
+                            )
+                          )
+                            void a.run(async () => {
+                              const next = await api(
+                                root +
+                                  "/pipelines/" +
+                                  run.data.pipeline_id +
+                                  "/runs",
+                                "POST",
+                              );
+                              setParams({ run: next.id });
+                            }, "Run queued");
+                        }}
+                      >
+                        Run pipeline again
+                      </button>
+                    )}
                   {run.data.error && <p role="alert">{run.data.error}</p>}
                   {run.data.definition.steps.map((step: any) => (
                     <details
@@ -304,19 +331,67 @@ export default function Operations({
             </Panel>
           )}
           <Panel title="Published dataset integrations">
-            <p>
-              Open a dataset’s Publishing tab to issue scoped keys or subscribe
-              a webhook. Download a published file from Versions.
-            </p>
             <Collection
               path={root + "/datasets"}
               fields={["name"]}
               action={(r) => (
-                <Link to={base + "/datasets/" + r.id + "?tab=Publishing"}>
-                  Destinations and delivery history
-                </Link>
+                <div className="row">
+                  <Link to={base + "/datasets/" + r.id + "?tab=Publishing"}>
+                    Publish &amp; connect
+                  </Link>
+                  {can("dataset:publish") && (
+                    <button onClick={() => setParams({ dataset: r.id })}>
+                      Inspect destinations
+                    </button>
+                  )}
+                </div>
               )}
             />
+            {dataset && can("dataset:publish") && (
+              <>
+                <h3>Webhook destinations</h3>
+                <Collection
+                  key={dataset + "hooks"}
+                  path={destinationPath + "/webhooks"}
+                  fields={["id", "destination", "enabled"]}
+                />
+                <h3>Delivery history</h3>
+                <Collection
+                  key={dataset + "deliveries"}
+                  path={destinationPath + "/webhook-deliveries"}
+                  poll
+                  fields={[
+                    "webhook_id",
+                    "status",
+                    "attempts",
+                    "http_status",
+                    "next_attempt",
+                  ]}
+                  action={(r) =>
+                    r.status === "failed" && (
+                      <button
+                        disabled={a.busy}
+                        onClick={() =>
+                          a.run(
+                            () =>
+                              api(
+                                destinationPath +
+                                  "/webhook-deliveries/" +
+                                  r.id +
+                                  "/retry",
+                                "POST",
+                              ),
+                            "Delivery queued",
+                          )
+                        }
+                      >
+                        Retry delivery
+                      </button>
+                    )
+                  }
+                />
+              </>
+            )}
           </Panel>
         </>
       ) : (

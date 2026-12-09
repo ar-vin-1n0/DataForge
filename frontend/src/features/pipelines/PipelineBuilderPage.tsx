@@ -31,6 +31,7 @@ export default function Builder({
     [json, config] = useState(
       '{"name":"Cleaned","steps":[{"op":"deduplicate"}]}',
     );
+  const [inspection, inspect] = useState("");
   const a = useAction();
   const graph = advanced ? steps : simpleSteps(input, template);
   function add() {
@@ -171,6 +172,30 @@ export default function Builder({
         </Field>
       )}
       {advanced && <PipelineCanvas steps={steps} change={set} />}
+      {graph.length > 0 && (
+        <div className="step-inspector">
+          <Field label="Inspect step">
+            <select
+              value={inspection}
+              onChange={(e) => inspect(e.target.value)}
+            >
+              <option value="">Choose a step</option>
+              {graph.map((node) => (
+                <option key={node.key}>{node.key}</option>
+              ))}
+            </select>
+          </Field>
+          {graph.some((node) => node.key === inspection) && (
+            <pre>
+              {JSON.stringify(
+                graph.find((node) => node.key === inspection),
+                null,
+                2,
+              )}
+            </pre>
+          )}
+        </div>
+      )}
       <div className="graph">
         {graph.map((s, i) => (
           <div key={s.key}>

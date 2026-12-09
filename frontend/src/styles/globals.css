@@ -977,3 +977,13 @@ dialog::backdrop {
   color: var(--status-published);
   background: #e5f9ed;
 }
+
+.step-inspector pre {
+  max-width: 100%;
+  overflow: auto;
+}
+@media (max-width: 600px) {
+  .canvas {
+    display: none;
+  }
+}

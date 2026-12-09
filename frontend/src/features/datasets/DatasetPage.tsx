@@ -24,7 +24,16 @@ export default function DatasetPage() {
     { root, ws, can, user } = useStudio();
   const path = root + "/datasets/" + id,
     [params, set] = useSearchParams(),
-    tab = params.get("tab") || "Records";
+    requested = params.get("tab") || "Records",
+    tab =
+      (
+        {
+          Data: "Records",
+          Columns: "Schema",
+          History: "Versions",
+          "Publish & connect": "Publishing",
+        } as Record<string, string>
+      )[requested] ?? requested;
   const state = useData(path + "/state"),
     reviews = useData<any[]>(path + "/reviews?limit=1"),
     latest = reviews.data?.[0];
