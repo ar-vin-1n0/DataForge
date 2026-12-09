@@ -145,7 +145,15 @@ export function Table({
           {rows.map((r, i) => (
             <tr key={r.id || i}>
               {fields.map((f) => (
-                <td key={f}>{display(r[f])}</td>
+                <td key={f}>
+                  {f === "status" ? (
+                    <span className={"status status-" + r[f]}>
+                      {display(r[f])}
+                    </span>
+                  ) : (
+                    display(r[f])
+                  )}
+                </td>
               ))}
               {action && <td>{action(r)}</td>}
             </tr>

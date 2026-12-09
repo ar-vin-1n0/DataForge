@@ -9,7 +9,7 @@ import {
   Pager,
 } from "../../components/ui";
 import ActionForm from "../../components/ActionForm";
-import { api } from "../../api/client";
+import { download, api, queryClient } from "../../api/client";
 import { useStudio } from "../../app/context";
 export default function Publication({
   path,
@@ -77,11 +77,15 @@ export default function Publication({
                     { key: "comment", label: "Comment", optional: true },
                   ]}
                   submit={async (v) => {
-                    await api(
-                      path + "/reviews/" + review.id + "/decision",
-                      "POST",
-                      v,
-                    );
+                    try {
+                      await api(
+                        path + "/reviews/" + review.id + "/decision",
+                        "POST",
+                        v,
+                      );
+                    } finally {
+                      await queryClient.invalidateQueries();
+                    }
                     inspect(null);
                   }}
                 />
@@ -109,6 +113,38 @@ export default function Publication({
             </details>
           </>
         )}
+      </Panel>
+      <Panel title="Download published versions">
+        <Collection
+          path={path + "/versions"}
+          fields={["version", "created_at"]}
+          action={(v) => (
+            <div className="row">
+              {" "}
+              {["csv", "json", "xlsx"].map((f) => (
+                <button
+                  key={f}
+                  onClick={() =>
+                    a.run(
+                      () =>
+                        download(
+                          path +
+                            "/versions/" +
+                            v.version +
+                            "/export?format=" +
+                            f,
+                          "version-" + v.version + "." + f,
+                        ),
+                      "Downloaded",
+                    )
+                  }
+                >
+                  {f.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          )}
+        />
       </Panel>
       {latestVersion && (
         <Panel title="Published dataset API">
@@ -218,7 +254,31 @@ export default function Publication({
             <h3>Delivery history</h3>
             <Collection
               path={path + "/webhook-deliveries"}
-              fields={["status", "attempts", "http_status", "next_attempt"]}
+              fields={[
+                "webhook_id",
+                "status",
+                "attempts",
+                "http_status",
+                "next_attempt",
+              ]}
+              action={(r) =>
+                r.status === "failed" && (
+                  <button
+                    onClick={() =>
+                      a.run(
+                        () =>
+                          api(
+                            path + "/webhook-deliveries/" + r.id + "/retry",
+                            "POST",
+                          ),
+                        "Delivery queued",
+                      )
+                    }
+                  >
+                    Retry delivery
+                  </button>
+                )
+              }
             />
           </Panel>
         </>
@@ -228,7 +288,13 @@ export default function Publication({
   );
 }
 
-function ChangeList({ before, after }: { before?: any[]; after: any[] }) {
+export function ChangeList({
+  before,
+  after,
+}: {
+  before?: any[];
+  after: any[];
+}) {
   const changes = useMemo(
     () => fieldChanges(before ?? [], after),
     [before, after],
@@ -236,6 +302,7 @@ function ChangeList({ before, after }: { before?: any[]; after: any[] }) {
   const [page, setPage] = useState(0);
   return (
     <>
+      <p>{changes.length} field changes</p>
       <Table
         rows={changes.slice(page * 25, page * 25 + 25)}
         fields={["record", "field", "previous", "proposed"]}

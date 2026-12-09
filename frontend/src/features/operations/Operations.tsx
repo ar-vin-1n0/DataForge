@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { useStudio } from "../../app/context";
 import { api } from "../../api/client";
 import {
@@ -38,6 +38,8 @@ export default function Operations({
     true,
   );
   const job = run.data?.job_id ?? selected;
+  const nav = useNavigate(),
+    status = useData(root + "/jobs/" + job, !!job && page === "jobs", true);
   const base = "/w/" + ws.id;
   return (
     <>
@@ -54,6 +56,9 @@ export default function Operations({
                     {run.data.definition.name} · {run.data.status} · Attempt{" "}
                     {run.data.attempt}
                   </p>
+                  <Link to={base + "/pipelines/" + run.data.pipeline_id}>
+                    Open pipeline definition
+                  </Link>
                   {run.data.error && <p role="alert">{run.data.error}</p>}
                   {run.data.definition.steps.map((step: any) => (
                     <details
@@ -124,6 +129,10 @@ export default function Operations({
           </Panel>
           {job && (
             <Panel title="Execution log">
+              <p>
+                {status.data?.kind} · {status.data?.status} ·{" "}
+                {status.data?.progress}%
+              </p>
               <Collection
                 key={job}
                 path={root + "/jobs/" + job + "/logs"}
@@ -160,6 +169,32 @@ export default function Operations({
                 {r.kind.startsWith("pipeline.") && (
                   <Link to={base + "/jobs?run=" + r.resource_id}>
                     Inspect run
+                  </Link>
+                )}
+                {["quality.invalid", "review.pending"].includes(r.kind) && (
+                  <button
+                    onClick={() =>
+                      a.run(
+                        async () =>
+                          nav(
+                            base +
+                              (
+                                await api(
+                                  root + "/notifications/" + r.id + "/target",
+                                )
+                              ).path,
+                          ),
+                        "",
+                      )
+                    }
+                  >
+                    Open{" "}
+                    {r.kind === "review.pending" ? "review" : "quality report"}
+                  </button>
+                )}
+                {r.kind.startsWith("job.") && (
+                  <Link to={base + "/jobs?job=" + r.resource_id}>
+                    Inspect job
                   </Link>
                 )}
                 {!r.is_read && (
@@ -237,6 +272,9 @@ export default function Operations({
                       Import
                     </button>
                   )}
+                  <button onClick={() => setParams({ connector: r.id })}>
+                    Import history
+                  </button>
                   {can("workspace:update") && (
                     <button
                       onClick={() => {
@@ -254,12 +292,31 @@ export default function Operations({
               )}
             />
           </Panel>
+          {params.get("connector") && (
+            <Panel title="Connector attempts">
+              <Collection
+                path={root + "/jobs?connector_id=" + params.get("connector")}
+                fields={["created_at", "status", "attempt"]}
+                action={(r) => (
+                  <Link to={base + "/jobs?job=" + r.id}>Inspect import</Link>
+                )}
+              />
+            </Panel>
+          )}
           <Panel title="Published dataset integrations">
             <p>
               Open a dataset’s Publishing tab to issue scoped keys or subscribe
               a webhook. Download a published file from Versions.
             </p>
-            <Link to={base + "/datasets"}>Choose a dataset →</Link>
+            <Collection
+              path={root + "/datasets"}
+              fields={["name"]}
+              action={(r) => (
+                <Link to={base + "/datasets/" + r.id + "?tab=Publishing"}>
+                  Destinations and delivery history
+                </Link>
+              )}
+            />
           </Panel>
         </>
       ) : (

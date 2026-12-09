@@ -71,10 +71,21 @@ async def submit(db, dataset_id, actor, *, commit=True):
     schema, rows = await draft(db, dataset_id)
     review = Approval(dataset_id=dataset_id, requested_by=actor, columns=schema, records=rows)
     db.add(review)
+    await db.flush()
+    from app.services.notifications import alerts
+    from app.services.notifications.in_app import notify
+
+    workspace_id = await db.scalar(select(Dataset.workspace_id).where(Dataset.id == dataset_id))
+    await notify(
+        db,
+        workspace_id,
+        [u for u in await alerts.admins(db, workspace_id) if u != actor],
+        "review.pending",
+        "A dataset is ready for review.",
+        review.id,
+    )
     if commit:
         await db.commit()
-    else:
-        await db.flush()
     return review
 
 

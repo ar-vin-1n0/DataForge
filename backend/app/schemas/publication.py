@@ -62,6 +62,7 @@ class HookInfo(Subscription):
 
 
 class DeliveryInfo(BaseModel):
+    webhook_id: UUID
     id: UUID
     event_id: UUID
     attempts: int

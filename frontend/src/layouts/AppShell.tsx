@@ -67,6 +67,7 @@ export default function AppShell({
   }, [location.key]);
   useEffect(() => {
     if (!drawer) return;
+    document.querySelector<HTMLElement>("#workspace-nav nav a")?.focus();
     const close = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         showDrawer(false);
@@ -74,7 +75,10 @@ export default function AppShell({
       }
     };
     window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("keydown", close);
+      toggle.current?.focus();
+    };
   }, [drawer]);
   useSearchShortcut();
   const query = useDebounce(search.trim());

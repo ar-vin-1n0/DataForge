@@ -64,9 +64,13 @@ export default function DatasetPage() {
       <ErrorText error={state.error || reviews.error} />
       {state.data &&
         reviews.data &&
-        (latest?.status === "pending" &&
-        publish &&
-        latest.requested_by !== user.id ? (
+        (latest?.status === "pending" && latest.requested_by === user.id ? (
+          <button onClick={() => set({ tab: "Publishing", review: latest.id })}>
+            Awaiting review · View submission
+          </button>
+        ) : latest?.status === "pending" &&
+          publish &&
+          latest.requested_by !== user.id ? (
           <button
             className="primary"
             onClick={() => set({ tab: "Publishing", review: latest.id })}
@@ -153,6 +157,13 @@ export default function DatasetPage() {
         <Panel title="Draft records">
           {params.has("report") && (
             <p>
+              <button
+                onClick={() =>
+                  set({ tab: "Quality", report: params.get("report")! })
+                }
+              >
+                Return to quality report
+              </button>{" "}
               Filtered by {params.get("issue")} {params.get("issue_column")}{" "}
               <button onClick={() => set({ tab: "Records" })}>
                 Clear filter

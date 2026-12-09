@@ -5,7 +5,8 @@ from sqlmodel import select
 
 from app.api.dependencies import DB, Page, workspace_access
 from app.core.permissions import Permission
-from app.models import Notification
+from app.models import Approval, Dataset, Notification
+from app.models.validation_error import QualityReport
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/notifications", tags=["notifications"])
 
@@ -51,3 +52,34 @@ async def mark_read(
     item.is_read = True
     await db.commit()
     return item
+
+
+@router.get("/{notification_id}/target")
+async def target(
+    workspace_id: UUID,
+    notification_id: UUID,
+    db: DB,
+    current=Depends(workspace_access(Permission.WORKSPACE_VIEW)),
+):
+    item = await db.scalar(
+        select(Notification).where(
+            Notification.id == notification_id,
+            Notification.workspace_id == workspace_id,
+            Notification.user_id == current.user.id,
+        )
+    )
+    if item is None:
+        raise HTTPException(404, "Notification not found")
+    model, tab, key = (
+        (Approval, "Publishing", "review")
+        if item.kind == "review.pending"
+        else (QualityReport, "Quality", "report")
+    )
+    dataset = await db.scalar(
+        select(model.dataset_id)
+        .join(Dataset)
+        .where(model.id == item.resource_id, Dataset.workspace_id == workspace_id)
+    )
+    if dataset is None:
+        raise HTTPException(404, "Dataset unavailable")
+    return {"path": f"/datasets/{dataset}?tab={tab}&{key}={item.resource_id}"}

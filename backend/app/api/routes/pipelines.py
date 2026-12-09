@@ -176,6 +176,7 @@ async def inspect_run(
     error = next((e.message for e in events if e.message.startswith("Failed (")), None)
     return {
         **pipelines.run_info(run, job),
+        "pipeline_id": run.pipeline_id,
         "definition": job.payload["definition"],
         "attention_step": step,
         "error": error,

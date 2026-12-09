@@ -140,6 +140,9 @@ test("verified account imports, edits, cleans, publishes and schedules data", as
   await page.getByRole("link", { name: "Open transformed dataset" }).click();
   await page.getByRole("button", { name: "History", exact: true }).click();
   await page.getByRole("button", { name: "Publish draft" }).click();
+  await page
+    .getByRole("button", { name: "Publish & connect", exact: true })
+    .click();
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "CSV", exact: true }).click();
   expect((await pending).suggestedFilename()).toBe("version-1.csv");

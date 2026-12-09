@@ -240,3 +240,36 @@ for (const width of [390, 1440])
       page.getByText("No datasets in this workspace."),
     ).toBeVisible();
   });
+
+test("conflicting save retains the edited value and retries against the inspected revision", async ({
+  page,
+}) => {
+  await catalogue(page, 25);
+  await btn(page, "Edit").first().click();
+  let writes = 0;
+  await page.route("**/records/r0", async (route) => {
+    const latest = {
+      id: "r0",
+      data: { product_id: "00123", product: "New mouse", price: 525 },
+    };
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: latest });
+    writes++;
+    if (writes === 1)
+      return route.fulfill({ status: 409, json: { detail: "Record changed" } });
+    expect(route.request().postDataJSON()).toEqual({
+      data: { price: 550 },
+      expected: latest.data,
+    });
+    return route.fulfill({ json: latest });
+  });
+  await page.getByLabel("price", { exact: true }).fill("550");
+  await btn(page, "Save record").click();
+  await expect(page.getByText("Latest saved values")).toBeVisible();
+  await expect(page.getByLabel("price", { exact: true })).toHaveValue("550");
+  await btn(page, "Save record").click();
+  await expect(page.getByRole("region", { name: "Record editor" })).toHaveCount(
+    0,
+  );
+  expect(writes).toBe(2);
+});

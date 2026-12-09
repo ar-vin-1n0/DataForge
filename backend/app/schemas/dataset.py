@@ -31,4 +31,5 @@ class ColumnCreate(BaseModel):
 
 
 class ColumnResponse(ColumnCreate):
+    is_identifier: bool = False
     id: UUID

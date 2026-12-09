@@ -19,7 +19,7 @@ docker compose exec api alembic current
 
 Open the React studio at [localhost:3000](http://localhost:3000). Register, then get the verification and sign-in codes from the [local Mailpit inbox](http://localhost:8025). The studio includes personal and business onboarding, a spreadsheet editor, quality and transformation tools, publishing, pipeline automation and workspace monitoring.
 
-Expect `0012_library (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
+Expect `0013_identifier (head)`. Alembic upgrades both a new database and an existing Step 1 database at `0001_baseline`.
 
 Compose uses a named volume for PostgreSQL. For an existing installation, keep its JWT secret and add an independently generated `OTP_SECRET` to `.env` before recreating the API container. Existing unverified users can request a verification code with their registered email. On subsequent starts, keep your existing `.env` and repeat the Compose and migration commands. The sample credentials are for local development. Set your database credentials before the first startup. The API listens on the loopback interface on port 8002 by default. Change `API_PORT` in `.env` if necessary and use the new port in the URLs below.
 
@@ -41,7 +41,7 @@ Query the migration record directly in PostgreSQL.
 docker compose exec -T db sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database(), version_num FROM alembic_version"'
 ```
 
-With the sample settings the row contains `dataforge` and `0012_library`.
+With the sample settings the row contains `dataforge` and `0013_identifier`.
 
 ## Authentication API
 

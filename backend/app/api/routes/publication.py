@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -163,3 +164,28 @@ async def deliveries(
             .offset(page.offset)
         )
     ).all()
+
+
+@router.post("/webhook-deliveries/{delivery_id}/retry", response_model=DeliveryInfo)
+async def retry_delivery(
+    workspace_id: UUID,
+    dataset_id: UUID,
+    delivery_id: UUID,
+    db: DB,
+    current=Depends(workspace_access(Permission.DATASET_PUBLISH, lock_for_write=True)),
+):
+    await datasets.get(db, workspace_id, dataset_id, write=True)
+    item = await db.scalar(
+        select(WebhookDelivery)
+        .join(Webhook)
+        .where(Webhook.dataset_id == dataset_id, Webhook.enabled, WebhookDelivery.id == delivery_id)
+        .with_for_update()
+    )
+    if item is None:
+        raise HTTPException(404, "Active webhook delivery not found")
+    if item.status != "failed":
+        raise HTTPException(409, "Only failed deliveries can be retried")
+    item.status = "pending"
+    item.next_attempt = datetime.now(UTC)
+    await db.commit()
+    return item

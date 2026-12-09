@@ -944,3 +944,36 @@ dialog::backdrop {
 .record-grid.selectable tr > :first-child {
   position: static;
 }
+
+:root {
+  --control-gap: 0.5rem;
+  --control-radius: 0.4rem;
+  --status-failed: #9c2424;
+  --status-pending: #805700;
+  --status-published: #146139;
+}
+:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+.status {
+  border: 1px solid currentColor;
+  border-radius: var(--control-radius);
+  padding: 0.1rem var(--control-gap);
+  font-size: 0.875rem;
+}
+.status-failed,
+.status-blocked {
+  color: var(--status-failed);
+  background: #ffeded;
+}
+.status-pending {
+  color: var(--status-pending);
+  background: #fff5cd;
+}
+.status-approved,
+.status-succeeded,
+.status-published {
+  color: var(--status-published);
+  background: #e5f9ed;
+}

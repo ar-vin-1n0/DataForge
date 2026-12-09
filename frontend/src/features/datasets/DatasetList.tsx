@@ -20,6 +20,8 @@ export default function DatasetList() {
     [file, pick] = useState<File | null>(null),
     [name, n] = useState(""),
     [background, bg] = useState(false),
+    [ready, setReady] = useState(false),
+    [identifier, setIdentifier] = useState(""),
     [sheet, setSheet] = useState("");
   const a = useAction(),
     base = "/w/" + ws.id;
@@ -134,6 +136,7 @@ export default function DatasetList() {
                 const f = new FormData();
                 f.set("name", name);
                 f.set("file", file);
+                if (identifier) f.set("identifier", identifier);
                 if (sheet) f.set("sheet", sheet);
                 const res = await api(
                   root + (background ? "/jobs/imports" : "/datasets/uploads"),
@@ -141,7 +144,10 @@ export default function DatasetList() {
                   f,
                 );
                 nav(
-                  base + (background ? "/jobs" : "/datasets/" + res.dataset_id),
+                  base +
+                    (background
+                      ? "/jobs?job=" + res.id
+                      : "/datasets/" + res.dataset_id),
                 );
               }, "");
             }}
@@ -157,6 +163,8 @@ export default function DatasetList() {
                 accept=".csv,.json,.xlsx"
                 onChange={(e) => {
                   const f = e.target.files?.[0] || null;
+                  setReady(false);
+                  setIdentifier("");
                   pick(f);
                   setSheet("");
                   n(f?.name.replace(/\.[^.]+$/, "") || "");
@@ -168,7 +176,17 @@ export default function DatasetList() {
                 file={file}
                 path={root}
                 sheet={sheet}
-                setSheet={setSheet}
+                ready={setReady}
+                identifier={identifier}
+                setIdentifier={(v) => {
+                  setReady(false);
+                  setIdentifier(v);
+                }}
+                setSheet={(v) => {
+                  setReady(false);
+                  setIdentifier("");
+                  setSheet(v);
+                }}
               />
             )}
             <Field label="Dataset name">
@@ -186,7 +204,7 @@ export default function DatasetList() {
               />{" "}
               Run as a background job
             </label>
-            <button disabled={a.busy} className="primary">
+            <button disabled={a.busy || !ready} className="primary">
               <Database size={16} />
               Import dataset
             </button>

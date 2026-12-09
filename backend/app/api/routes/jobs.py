@@ -28,6 +28,7 @@ async def queue_file(
     db: DB,
     name: Annotated[Name, Form()],
     file: UploadFile,
+    identifier: Annotated[str | None, Form(max_length=150)] = None,
     sheet: Annotated[str | None, Form(max_length=31)] = None,
     current=Depends(workspace_access(Permission.DATASET_CREATE, lock_for_write=True)),
 ):
@@ -42,7 +43,7 @@ async def queue_file(
         workspace_id,
         current.user.id,
         "file",
-        {"name": name, "filename": filename, "sheet": sheet},
+        {"name": name, "filename": filename, "sheet": sheet, "identifier": identifier},
         content,
     )
 
@@ -91,13 +92,24 @@ async def history(
     workspace_id: UUID,
     db: DB,
     page: Page,
+    connector_id: UUID | None = None,
     current=Depends(workspace_access(Permission.DATASET_READ, lock_for_write=True)),
 ):
     return (
         await db.scalars(
             select(Job)
             .options(defer(Job.content), defer(Job.payload))
-            .where(Job.workspace_id == workspace_id)
+            .where(
+                Job.workspace_id == workspace_id,
+                *(
+                    [
+                        Job.kind == "connector",
+                        Job.payload["connector_id"].astext == str(connector_id),
+                    ]
+                    if connector_id
+                    else []
+                ),
+            )
             .order_by(Job.created_at.desc(), Job.id)
             .limit(page.limit)
             .offset(page.offset)

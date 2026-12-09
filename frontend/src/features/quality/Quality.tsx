@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
 import { api } from "../../api/client";
 import {
@@ -29,9 +30,15 @@ export default function Quality({
     [report, set] = useState<any>();
   const a = useAction(),
     base = path + "/validation";
+  const [params] = useSearchParams();
+  const linked = useData(
+    base + "/reports/" + params.get("report"),
+    !!params.get("report"),
+  );
+  const active = report ?? linked.data;
   const facets = useData<any[]>(
-    base + "/reports/" + report?.id + "/facets",
-    !!report,
+    base + "/reports/" + active?.id + "/facets",
+    !!active,
   );
   const fields: Input[] = [
     { key: "column", label: "Column", options: columns },
@@ -66,27 +73,27 @@ export default function Quality({
           fields={["created_at", "total", "invalid"]}
           action={(r) => <button onClick={() => set(r)}>Inspect report</button>}
         />
-        {report && (
+        {active && (
           <>
             <h3>
-              {report.invalid} invalid of {report.total} records
+              {active.invalid} invalid of {active.total} records
             </h3>
             <ErrorText error={facets.error} />
             {facets.data?.map((facet) => (
               <button
                 key={JSON.stringify(facet)}
-                onClick={() => filter(report.id, facet)}
+                onClick={() => filter(active.id, facet)}
               >
                 {facet.code} {facet.column} · {facet.rows}{" "}
                 {facet.rows === 1 ? "row" : "rows"}
               </button>
             ))}
-            {report.counts?.duplicate && edit ? (
+            {active.counts?.duplicate && edit ? (
               <button onClick={clean}>Preview duplicate removal →</button>
             ) : null}
             <Collection
-              key={report.id}
-              path={base + "/reports/" + report.id + "/invalid-records"}
+              key={active.id}
+              path={base + "/reports/" + active.id + "/invalid-records"}
               fields={["data", "issues"]}
             />
           </>
