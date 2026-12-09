@@ -30,7 +30,17 @@ async def write(db, dataset_id, data, row=None):
 
 
 async def page(
-    db, dataset_id, limit, offset, q=None, sort=None, descending=False, report_id=None, issue=None
+    db,
+    dataset_id,
+    limit,
+    offset,
+    q=None,
+    sort=None,
+    descending=False,
+    report_id=None,
+    issue=None,
+    field=None,
+    equals=None,
 ):
     stmt = select(DraftRecord).where(DraftRecord.dataset_id == dataset_id)
     if report_id:
@@ -41,9 +51,13 @@ async def page(
         stmt = stmt.where(DraftRecord.id.in_(errors))
     if q:
         stmt = stmt.where(cast(DraftRecord.data, String).icontains(q, autoescape=True))
+    if field or sort:
+        names = {c.name for c in await columns(db, dataset_id)}
+        if any(key not in names for key in (field, sort) if key):
+            raise HTTPException(422, "Unknown record column")
+    if field and equals is not None:
+        stmt = stmt.where(DraftRecord.data[field].astext == equals)
     if sort:
-        if sort not in {c.name for c in await columns(db, dataset_id)}:
-            raise HTTPException(422, "Unknown sort column")
         value = DraftRecord.data[sort]
         stmt = stmt.order_by(value.desc() if descending else value.asc())
     return (

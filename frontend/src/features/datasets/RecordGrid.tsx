@@ -25,12 +25,14 @@ export default function RecordGrid({
   edit,
   report,
   issue,
+  onDirty,
 }: {
   path: string;
   cols: any[];
   edit: boolean;
   report: string | null;
   issue: string | null;
+  onDirty: (dirty: boolean) => void;
 }) {
   const [search, set] = useState(""),
     [page, pg] = useState(0),
@@ -38,10 +40,23 @@ export default function RecordGrid({
     [desc, reverse] = useState(false),
     [row, choose] = useState<any>(null),
     [selected, select] = useState<any[]>([]);
+  const [field, setField] = useState(""),
+    [equals, setEquals] = useState("");
+  const match = useDebounce(equals);
   const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
-  const visible = cols.filter((c) => !hidden.includes(c.name));
+  const identifier =
+    cols.find((c) =>
+      ["product_id", "sku", "id"].includes(c.name.toLowerCase()),
+    ) ?? cols[0];
+  const visible = [identifier, ...cols.filter((c) => c !== identifier)].filter(
+    (c) => c && !hidden.includes(c.name),
+  );
   const blocker = useUnsavedChanges(dirty);
   const dialog = useRef<HTMLDialogElement>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -56,6 +71,7 @@ export default function RecordGrid({
     else action();
   }
   function open(record: any, button: HTMLElement) {
+    if (row && row.id === record.id) return;
     guard(() => {
       opener.current = button;
       setDirty(false);
@@ -86,6 +102,7 @@ export default function RecordGrid({
       25 * page +
       "&q=" +
       encodeURIComponent(query) +
+      (field ? "&" + new URLSearchParams({ field, equals: match }) : "") +
       (report
         ? "&" + new URLSearchParams({ report_id: report, issue: issue ?? "" })
         : "") +
@@ -94,55 +111,114 @@ export default function RecordGrid({
   const a = useAction();
   return (
     <>
-      <SavedViews
-        path={path}
-        view={{ query: search, sort, descending: desc }}
-        choose={(v) => {
-          set(v.query);
-          sortBy(v.sort);
-          reverse(v.descending);
-          pg(0);
-        }}
-      />
-      <div className="toolbar">
-        <input
-          aria-label="Search records"
-          placeholder="Search records…"
-          value={search}
-          onChange={(e) => {
-            set(e.target.value);
+      <div className="grid-controls">
+        <SavedViews
+          path={path}
+          view={{ query: search, sort, descending: desc }}
+          choose={(v) => {
+            set(v.query);
+            setField("");
+            setEquals("");
+            sortBy(v.sort);
+            reverse(v.descending);
             pg(0);
           }}
         />
-        {edit && (
-          <button onClick={(e) => open({ data: {} }, e.currentTarget)}>
-            Add record
+        <div className="toolbar">
+          <input
+            aria-label="Search records"
+            placeholder="Search records…"
+            value={search}
+            onChange={(e) => {
+              set(e.target.value);
+              pg(0);
+            }}
+          />
+          {edit && (
+            <button onClick={(e) => open({ data: {} }, e.currentTarget)}>
+              Add record
+            </button>
+          )}
+        </div>
+        <details>
+          <summary>Filter records</summary>
+          <label>
+            Column{" "}
+            <select
+              value={field}
+              onChange={(e) => {
+                setField(e.target.value);
+                pg(0);
+              }}
+            >
+              <option value="">All columns</option>
+              {cols.map((c) => (
+                <option key={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+          {field && (
+            <label>
+              Equals{" "}
+              <input
+                value={equals}
+                onChange={(e) => {
+                  setEquals(e.target.value);
+                  pg(0);
+                }}
+              />
+            </label>
+          )}
+        </details>
+        <label>
+          Sort{" "}
+          <select
+            value={sort}
+            onChange={(e) => {
+              sortBy(e.target.value);
+              pg(0);
+            }}
+          >
+            <option value="">Creation order</option>
+            {cols.map((c) => (
+              <option key={c.id}>{c.name}</option>
+            ))}
+          </select>
+        </label>
+        {sort && (
+          <button
+            onClick={() => {
+              reverse(!desc);
+              pg(0);
+            }}
+          >
+            {desc ? "Descending" : "Ascending"}
           </button>
         )}
+        <details>
+          <summary>Column visibility</summary>
+          {cols.map((c) => (
+            <label key={c.id}>
+              <input
+                aria-label={"Show column " + c.name}
+                type="checkbox"
+                checked={!hidden.includes(c.name)}
+                onChange={() =>
+                  setHidden(
+                    hidden.includes(c.name)
+                      ? hidden.filter((x) => x !== c.name)
+                      : [...hidden, c.name],
+                  )
+                }
+              />
+              {c.name}
+            </label>
+          ))}
+        </details>
       </div>
       <ErrorText error={data.error} />
-      <details>
-        <summary>Column visibility</summary>
-        {cols.map((c) => (
-          <label key={c.id}>
-            <input
-              aria-label={"Show column " + c.name}
-              type="checkbox"
-              checked={!hidden.includes(c.name)}
-              onChange={() =>
-                setHidden(
-                  hidden.includes(c.name)
-                    ? hidden.filter((x) => x !== c.name)
-                    : [...hidden, c.name],
-                )
-              }
-            />
-            {c.name}
-          </label>
-        ))}
-      </details>
       <div
-        className="scroll record-grid"
+        className={"scroll record-grid" + (edit ? " selectable" : "")}
         aria-label="Records"
         tabIndex={-1}
         ref={grid}
@@ -225,6 +301,15 @@ export default function RecordGrid({
                 Clear search
               </button>
             </>
+          ) : field ? (
+            <button
+              onClick={() => {
+                setField("");
+                pg(0);
+              }}
+            >
+              No matching records · Clear filter
+            </button>
           ) : report ? (
             "No records match this issue"
           ) : (
@@ -291,6 +376,10 @@ export default function RecordGrid({
             {cols.map((c) => (
               <Field key={c.id} label={c.name}>
                 <input
+                  type={
+                    ["integer", "number"].includes(c.kind) ? "number" : "text"
+                  }
+                  step={c.kind === "integer" ? 1 : "any"}
                   autoFocus={c === cols[0]}
                   name={c.name}
                   defaultValue={inputValue(row.data[c.name], c.kind)}
@@ -313,6 +402,7 @@ export default function RecordGrid({
                   action: "delete",
                   records: [{ id: row.id, expected: row.data }],
                 });
+                opener.current = null;
                 close();
               }}
             />

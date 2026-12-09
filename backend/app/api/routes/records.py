@@ -24,11 +24,23 @@ async def list_records(
     descending: bool = False,
     report_id: UUID | None = None,
     issue: str | None = None,
+    field: str | None = None,
+    equals: str | None = None,
     current=Depends(workspace_access(Permission.DATASET_READ, lock_for_write=True)),
 ):
     await datasets.get(db, workspace_id, dataset_id)
     return await records.page(
-        db, dataset_id, page.limit, page.offset, q, sort, descending, report_id, issue
+        db,
+        dataset_id,
+        page.limit,
+        page.offset,
+        q,
+        sort,
+        descending,
+        report_id,
+        issue,
+        field,
+        equals,
     )
 
 

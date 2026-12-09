@@ -87,7 +87,7 @@ export default function DatasetList() {
         ) : panel === "Upload history" ? (
           <Collection
             path={root + "/datasets/uploads"}
-            fields={["filename", "row_count", "created_at"]}
+            fields={["source", "filename", "row_count", "created_at"]}
             action={(r) => (
               <div className="row">
                 <Link to={base + "/datasets/" + r.dataset_id}>

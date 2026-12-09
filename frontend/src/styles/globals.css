@@ -797,10 +797,9 @@ details p {
   left: 0;
   background: var(--surface);
 }
-.record-grid tr:has(input[type="checkbox"]) > :nth-child(2),
-.record-grid thead tr:has(th:last-child:nth-child(n + 3)) > th:nth-child(2) {
+.record-grid.selectable tr > :nth-child(2) {
   position: sticky;
-  left: 3.75rem;
+  left: 0;
   background: var(--surface);
 }
 .record-sheet {
@@ -924,4 +923,24 @@ dialog::backdrop {
   .top .results {
     min-width: min(60vw, 250px);
   }
+}
+
+.grid-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.grid-controls details[open] {
+  flex-basis: 100%;
+}
+.grid-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-right: 0.5rem;
+}
+.record-grid.selectable tr > :first-child {
+  position: static;
 }

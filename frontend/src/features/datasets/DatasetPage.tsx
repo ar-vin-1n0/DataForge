@@ -1,3 +1,4 @@
+import { useState } from "react";
 import LibraryTools from "./LibraryTools";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useStudio } from "../../app/context";
@@ -33,6 +34,7 @@ export default function DatasetPage() {
   const a = useAction(),
     edit = can("dataset:update"),
     publish = can("dataset:publish");
+  const [recordDirty, setRecordDirty] = useState(false);
   if (ds.error || cols.error)
     return <ErrorText error={ds.error || cols.error} />;
   if (!ds.data || !cols.data) return <Busy />;
@@ -76,12 +78,13 @@ export default function DatasetPage() {
           edit && (
             <button
               className="primary"
-              disabled={a.busy}
+              disabled={a.busy || recordDirty}
+              title={
+                recordDirty
+                  ? "Save or discard your record edit first"
+                  : undefined
+              }
               onClick={() => {
-                if (document.querySelector(".record-sheet")) {
-                  set({ tab: "Publishing" });
-                  return;
-                }
                 const direct = publish && !latest;
                 if (
                   confirm(
@@ -176,6 +179,7 @@ export default function DatasetPage() {
             </p>
           )}
           <RecordGrid
+            onDirty={setRecordDirty}
             report={params.get("report")}
             issue={params.get("issue")}
             key={path + (params.get("report") ?? "")}

@@ -996,6 +996,22 @@ class AuthAPITest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self.client.post(catalogue + "/versions", headers=admin_auth)).status_code, 201
         )
+        report = (
+            await self.client.post(catalogue + "/validation/reports", headers=edit_auth)
+        ).json()
+        self.assertEqual(report["invalid"], 1)
+        invalid = await self.client.get(
+            catalogue + "/records",
+            params={"report_id": report["id"], "issue": "missing"},
+            headers=read_auth,
+        )
+        self.assertEqual([r["data"]["product_id"] for r in invalid.json()], ["00124"])
+        filtered = await self.client.get(
+            catalogue + "/records",
+            params={"field": "product_id", "equals": "00123"},
+            headers=read_auth,
+        )
+        self.assertEqual(filtered.json(), [mouse])
         patch = {"data": {"price": 550}, "expected": mouse["data"]}
         row_url = catalogue + "/records/" + mouse["id"]
         self.assertEqual(

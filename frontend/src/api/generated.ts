@@ -6583,6 +6583,8 @@ export interface operations {
                 descending?: boolean;
                 report_id?: string | null;
                 issue?: string | null;
+                field?: string | null;
+                equals?: string | null;
                 limit?: number;
                 offset?: number;
             };
